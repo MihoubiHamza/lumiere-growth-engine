@@ -5,7 +5,7 @@
 **What**
 - Theme button: fixed accessible label ("Toggle dark mode"). The old label depended on the visitor's theme, which the server can't know, so dev mode showed a hydration-mismatch warning on every page.
 - Sample data: salons that come with a verified legal status are now re-scored after it is set. Before, 7 of them showed "Legal status not verified" under Qualification while the Legal status box said "verified" (score 90 instead of 95).
-- New : re-scores every active lead; unchanged leads are left alone. It was run once on the owner's local database (7 scores changed).
+- New `npm run db:rescore`: re-scores every active lead; unchanged leads are left alone. It was run once on the owner's local database (7 scores changed).
 
 **Tests**: the seed test now checks that verified legal status and the latest score agree (it fails without the fix). 79 unit + integration and 12 browser tests pass. Typecheck and lint clean.
 
