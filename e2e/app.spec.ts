@@ -159,9 +159,9 @@ test("settings shows safety boundaries and the append-only audit log", async ({ 
 
 test("dark mode toggle and mobile layout", async ({ page }) => {
   await login(page);
-  await page.getByRole("button", { name: /Switch to (dark|light) mode/ }).click();
+  await page.getByRole("button", { name: "Toggle dark mode" }).click();
   const isDark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
-  await page.getByRole("button", { name: /Switch to (dark|light) mode/ }).click();
+  await page.getByRole("button", { name: "Toggle dark mode" }).click();
   expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(!isDark);
 
   await page.setViewportSize({ width: 375, height: 812 });
