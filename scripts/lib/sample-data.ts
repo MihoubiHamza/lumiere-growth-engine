@@ -15,7 +15,7 @@ import {
 } from "@/generated/prisma/enums";
 import type { Db } from "@/lib/db";
 import { STAGE_LABEL } from "@/lib/leads/constants";
-import { createLeadInTx } from "@/lib/leads/service";
+import { createLeadInTx, rescoreLead } from "@/lib/leads/service";
 
 interface Sample {
   name: string;
@@ -129,6 +129,8 @@ export async function seedSampleData(db: Db, actorId: string, now = new Date()) 
               legalStatusVerifiedById: actorId,
             },
           });
+          // Legal status feeds the score: score again so the two never disagree.
+          await rescoreLead(tx, business.id, actorId);
         }
 
         // Stage history spread between discovery and now.

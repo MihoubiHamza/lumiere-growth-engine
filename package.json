@@ -9,6 +9,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx scripts/seed.ts",
+    "db:rescore": "tsx scripts/rescore.ts",
     "user:create": "tsx scripts/create-user.ts",
     "dev": "next dev -H 127.0.0.1 -p 3000",
     "worker": "tsx src/worker/index.ts",

@@ -125,6 +125,18 @@ describe("sample data, search and analytics", () => {
     expect(search.rows.map((r) => r.name).sort()).toEqual(["Copper Comb Barbers", "The Copper Comb"]);
     const byPhone = await listLeads(prisma, parseLeadFilters({ q: "+441134960201" }));
     expect(byPhone.rows.map((r) => r.name)).toEqual(["Lark Beauty Rooms"]);
+    // Regression: a verified legal status must be reflected in the latest score.
+    const verified = await prisma.business.findMany({
+      where: { legalStatus: "VERIFIED_MANUAL" },
+      include: { qualifications: { orderBy: { createdAt: "desc" }, take: 1 } },
+    });
+    expect(verified.length).toBe(7);
+    for (const b of verified) {
+      const missing = b.qualifications[0].missingInfo as string[];
+      expect(missing.join(" | "), b.name).not.toMatch(/Legal (status|form)/);
+      expect(b.score, b.name).toBe(b.qualifications[0].score);
+    }
+
     const junk = parseLeadFilters({ stage: "NOT_A_STAGE", minScore: "abc", page: "-4" });
     expect(junk).toMatchObject({ stage: undefined, minScore: undefined, page: undefined });
   });

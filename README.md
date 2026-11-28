@@ -61,6 +61,8 @@ npm run dev
 
 Open http://127.0.0.1:3000 and sign in. `user:create` asks for your email, name and password (12+ characters, hidden). `db:seed` loads 25 fictional salons.
 
+If a score ever looks out of date (for example after changing the scoring rules), run `npm run db:rescore`.
+
 Optional, **terminal 3**: `npm run worker` (marks due reminders every minute, cleans old sessions daily).
 
 Turn on two-factor in **Settings**.
