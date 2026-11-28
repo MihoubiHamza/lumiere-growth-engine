@@ -1,0 +1,462 @@
+// Lumière Growth Engine — Phase 1 schema (CRM foundation).
+// Outreach, inbox, calls and payments tables arrive in later phases.
+// Money (later) is stored as integer minor units. Emails are stored lowercase.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Auth ─────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String
+  passwordHash  String
+  // AES-256-GCM encrypted with APP_ENCRYPTION_KEY; never stored in plain text.
+  totpSecret    String?
+  totpEnabledAt DateTime?
+  // Last accepted TOTP time step, so a code can't be replayed.
+  totpLastStep  Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions        Session[]
+  notes           Note[]
+  reminders       Reminder[]
+  imports         ImportRun[]
+  stageChanges    StageChange[]
+  activities      Activity[]
+  auditEntries    AuditLog[]
+  legalVerified   Business[]          @relation("LegalStatusVerifiedBy")
+  resolvedDupes   DuplicateCandidate[]
+}
+
+model Session {
+  // id is the SHA-256 hash of the random token in the cookie; the raw token
+  // is never stored.
+  id         String   @id
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mfaPending Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+  ip         String?
+  userAgent  String?
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model LoginAttempt {
+  id        String   @id @default(cuid())
+  email     String
+  ip        String
+  success   Boolean
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+}
+
+// ───────────────────────────── Leads ─────────────────────────────
+
+enum PipelineStage {
+  DISCOVERED
+  NEEDS_VERIFICATION
+  QUALIFIED
+  APPROVED_FOR_OUTREACH
+  CONTACTED
+  FOLLOW_UP_SCHEDULED
+  REPLIED
+  INTERESTED
+  CALL_BOOKED
+  PROPOSAL_SENT
+  PAYMENT_PENDING
+  CUSTOMER_WON
+  LOST
+  SUPPRESSED
+}
+
+enum BusinessCategory {
+  HAIR_SALON
+  BARBER
+  BEAUTY_SALON
+  NAIL_SALON
+  SPA
+  OTHER
+}
+
+enum LegalForm {
+  UNKNOWN
+  LIMITED_COMPANY
+  PLC
+  LLP
+  SCOTTISH_PARTNERSHIP
+  SOLE_TRADER
+  PARTNERSHIP
+  OTHER
+}
+
+enum LegalStatusVerification {
+  UNVERIFIED
+  VERIFIED_MANUAL
+}
+
+enum Independence {
+  UNKNOWN
+  INDEPENDENT
+  CHAIN
+  FRANCHISE
+}
+
+enum WebsiteStatus {
+  UNKNOWN
+  NONE
+  WORKING
+  BROKEN
+}
+
+// Phase 1 deliberately has no value for real prospect data.
+// Adding one needs a schema migration, which is gated on legal review
+// (docs/compliance/algeria-law-18-07.md).
+enum DataOrigin {
+  FICTIONAL
+  TEST
+}
+
+model Business {
+  id             String           @id @default(cuid())
+  name           String
+  normalizedName String
+  legalName      String?
+  companyNumber  String?
+  category       BusinessCategory @default(HAIR_SALON)
+  services       String[]
+  bookingPlatform String?
+  websiteUrl     String?
+  websiteDomain  String?
+  websiteStatus  WebsiteStatus    @default(UNKNOWN)
+  independence   Independence     @default(UNKNOWN)
+
+  legalForm             LegalForm               @default(UNKNOWN)
+  legalStatus           LegalStatusVerification @default(UNVERIFIED)
+  legalStatusNote       String?
+  legalStatusVerifiedAt DateTime?
+  legalStatusVerifiedById String?
+  legalStatusVerifiedBy User?                   @relation("LegalStatusVerifiedBy", fields: [legalStatusVerifiedById], references: [id])
+
+  countryCode String  @db.Char(2)
+  region      String?
+  city        String?
+  postcode    String?
+  addressLine String?
+
+  stage          PipelineStage @default(DISCOVERED)
+  stageChangedAt DateTime      @default(now())
+
+  score          Int?
+  scoreUpdatedAt DateTime?
+
+  dataOrigin   DataOrigin @default(FICTIONAL)
+  discoveredAt DateTime   @default(now())
+
+  mergedIntoId String?
+  mergedInto   Business?  @relation("MergedInto", fields: [mergedIntoId], references: [id])
+  mergedFrom   Business[] @relation("MergedInto")
+  archivedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contacts       Contact[]
+  sources        BusinessSource[]
+  evidence       FieldEvidence[]
+  qualifications Qualification[]
+  notes          Note[]
+  activities     Activity[]
+  reminders      Reminder[]
+  stageChanges   StageChange[]
+  duplicatesA    DuplicateCandidate[] @relation("DuplicateA")
+  duplicatesB    DuplicateCandidate[] @relation("DuplicateB")
+
+  @@index([normalizedName])
+  @@index([websiteDomain])
+  @@index([postcode])
+  @@index([city])
+  @@index([stage])
+  @@index([countryCode])
+  @@index([archivedAt])
+}
+
+enum ContactType {
+  EMAIL
+  PHONE
+  WEB_FORM
+  OTHER
+}
+
+// GENERIC_BUSINESS = a role address such as info@ or bookings@.
+// NAMED_PERSON     = identifies a natural person (jane@, a named mobile).
+// The distinction matters under UK GDPR and Algerian Law 18-07 (art. 37).
+enum ContactKind {
+  UNKNOWN
+  GENERIC_BUSINESS
+  NAMED_PERSON
+}
+
+enum ContactVerification {
+  UNVERIFIED
+  VERIFIED
+  INVALID
+}
+
+model Contact {
+  id              String              @id @default(cuid())
+  businessId      String
+  business        Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  type            ContactType
+  kind            ContactKind         @default(UNKNOWN)
+  value           String
+  normalizedValue String
+  label           String?
+  personName      String?
+  sourceUrl       String?
+  sourceNote      String?
+  foundAt         DateTime            @default(now())
+  verification    ContactVerification @default(UNVERIFIED)
+  createdAt       DateTime            @default(now())
+
+  @@unique([businessId, type, normalizedValue])
+  @@index([normalizedValue])
+}
+
+enum SourceType {
+  SAMPLE
+  CSV_IMPORT
+  MANUAL
+}
+
+model BusinessSource {
+  id           String     @id @default(cuid())
+  businessId   String
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  type         SourceType
+  sourceRef    String?
+  sourceUrl    String?
+  licence      String?
+  note         String?
+  importRunId  String?
+  importRun    ImportRun? @relation(fields: [importRunId], references: [id])
+  discoveredAt DateTime   @default(now())
+  createdAt    DateTime   @default(now())
+
+  evidence FieldEvidence[]
+
+  @@index([businessId])
+}
+
+// Where a single field value came from, and when it was captured.
+model FieldEvidence {
+  id         String          @id @default(cuid())
+  businessId String
+  business   Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  sourceId   String?
+  source     BusinessSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  field      String
+  value      String
+  sourceUrl  String?
+  capturedAt DateTime        @default(now())
+
+  @@index([businessId, field])
+}
+
+model Qualification {
+  id                String   @id @default(cuid())
+  businessId        String
+  business          Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  scorerName        String
+  scorerVersion     String
+  score             Int
+  explanation       String
+  painPoints        Json
+  valueProposition  String
+  outreachAngle     String
+  missingInfo       Json
+  inputHash         String
+  createdAt         DateTime @default(now())
+
+  @@index([businessId, createdAt])
+}
+
+enum DuplicateStatus {
+  PENDING
+  MERGED
+  DISMISSED
+}
+
+model DuplicateCandidate {
+  id           String          @id @default(cuid())
+  businessAId  String
+  businessA    Business        @relation("DuplicateA", fields: [businessAId], references: [id], onDelete: Cascade)
+  businessBId  String
+  businessB    Business        @relation("DuplicateB", fields: [businessBId], references: [id], onDelete: Cascade)
+  score        Int
+  reasons      Json
+  status       DuplicateStatus @default(PENDING)
+  resolvedAt   DateTime?
+  resolvedById String?
+  resolvedBy   User?           @relation(fields: [resolvedById], references: [id])
+  createdAt    DateTime        @default(now())
+
+  @@unique([businessAId, businessBId])
+  @@index([status])
+}
+
+// ─────────────────────── Pipeline and history ───────────────────────
+
+model StageChange {
+  id         String         @id @default(cuid())
+  businessId String
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  fromStage  PipelineStage?
+  toStage    PipelineStage
+  reason     String?
+  actorId    String?
+  actor      User?          @relation(fields: [actorId], references: [id])
+  createdAt  DateTime       @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([toStage, createdAt])
+}
+
+model Note {
+  id         String   @id @default(cuid())
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  authorId   String
+  author     User     @relation(fields: [authorId], references: [id])
+  body       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([businessId, createdAt])
+}
+
+enum ActivityType {
+  LEAD_CREATED
+  LEAD_UPDATED
+  STAGE_CHANGED
+  NOTE_ADDED
+  CONTACT_ADDED
+  CONTACT_REMOVED
+  SOURCE_ADDED
+  SCORED
+  IMPORTED
+  MERGED
+  DUPLICATE_DISMISSED
+  LEGAL_STATUS_VERIFIED
+  REMINDER_CREATED
+  REMINDER_COMPLETED
+  REMINDER_CANCELLED
+  REMINDER_DUE
+  LEAD_ARCHIVED
+  LEAD_RESTORED
+}
+
+model Activity {
+  id         String       @id @default(cuid())
+  businessId String
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  type       ActivityType
+  summary    String
+  data       Json?
+  actorId    String?
+  actor      User?        @relation(fields: [actorId], references: [id])
+  createdAt  DateTime     @default(now())
+
+  @@index([businessId, createdAt])
+  @@index([createdAt])
+}
+
+enum ReminderStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+model Reminder {
+  id            String         @id @default(cuid())
+  businessId    String
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  title         String
+  notes         String?
+  dueAt         DateTime
+  status        ReminderStatus @default(OPEN)
+  dueNotifiedAt DateTime?
+  completedAt   DateTime?
+  createdById   String
+  createdBy     User           @relation(fields: [createdById], references: [id])
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([status, dueAt])
+  @@index([businessId])
+}
+
+// ───────────────────────────── Imports ─────────────────────────────
+
+enum ImportStatus {
+  PREVIEWED
+  COMMITTED
+  DISCARDED
+}
+
+model ImportRun {
+  id             String       @id @default(cuid())
+  fileName       String
+  fileHash       String
+  status         ImportStatus @default(PREVIEWED)
+  dataOrigin     DataOrigin
+  rowCount       Int
+  validCount     Int
+  errorCount     Int
+  duplicateCount Int
+  createdCount   Int          @default(0)
+  skippedCount   Int          @default(0)
+  // Validated rows and per-row errors, kept so a preview can be committed
+  // without re-uploading. Cleared after commit/discard.
+  preview        Json?
+  errors         Json
+  createdById    String
+  createdBy      User         @relation(fields: [createdById], references: [id])
+  createdAt      DateTime     @default(now())
+  committedAt    DateTime?
+
+  sources BusinessSource[]
+}
+
+// ───────────────────────────── Audit ─────────────────────────────
+
+// Append-only: a database trigger rejects UPDATE and DELETE
+// (see the migration that creates it).
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String?
+  data       Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
