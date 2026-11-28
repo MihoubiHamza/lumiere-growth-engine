@@ -14,7 +14,17 @@ export function createPrisma(url = process.env.DATABASE_URL): PrismaClient {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
 }
 
-const globalForPrisma = globalThis as unknown as { __lgePrisma?: PrismaClient };
+// In development the client is kept on globalThis across hot reloads. Tag it
+// with the schema's model list so a client created before a schema change (new
+// tables) is replaced instead of silently missing the new models.
+const SCHEMA_TAG = Object.keys(Prisma.ModelName).sort().join(",");
+const globalForPrisma = globalThis as unknown as { __lgePrisma?: PrismaClient; __lgePrismaTag?: string };
 
-export const prisma: PrismaClient = globalForPrisma.__lgePrisma ?? createPrisma();
-if (process.env.NODE_ENV !== "production") globalForPrisma.__lgePrisma = prisma;
+const cached = globalForPrisma.__lgePrismaTag === SCHEMA_TAG ? globalForPrisma.__lgePrisma : undefined;
+if (!cached && globalForPrisma.__lgePrisma) void globalForPrisma.__lgePrisma.$disconnect().catch(() => {});
+
+export const prisma: PrismaClient = cached ?? createPrisma();
+if (process.env.NODE_ENV !== "production") {
+  globalForPrisma.__lgePrisma = prisma;
+  globalForPrisma.__lgePrismaTag = SCHEMA_TAG;
+}

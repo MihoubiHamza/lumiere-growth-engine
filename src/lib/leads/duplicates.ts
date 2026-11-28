@@ -1,6 +1,6 @@
 // Duplicate detection. Pure scoring (scorePair) plus a database finder.
 import type { Tx, Db } from "@/lib/db";
-import { isSharedPlatformDomain, nameSimilarity } from "@/lib/leads/normalize";
+import { isSharedPlatformDomain, nameSimilarity, normalizeAddress } from "@/lib/leads/normalize";
 
 export interface DupProfile {
   id?: string;
@@ -10,6 +10,8 @@ export interface DupProfile {
   city: string | null;
   emails: string[];
   phones: string[];
+  companyNumber?: string | null;
+  addressLine?: string | null;
 }
 
 export interface DupMatch {
@@ -27,6 +29,13 @@ export function scorePair(a: DupProfile, b: DupProfile): DupMatch {
 
   if (a.websiteDomain && a.websiteDomain === b.websiteDomain && !isSharedPlatformDomain(a.websiteDomain)) {
     hits.push({ score: 90, reason: `Same website domain (${a.websiteDomain})` });
+  }
+  if (a.companyNumber && a.companyNumber === b.companyNumber) {
+    hits.push({ score: 95, reason: `Same company number (${a.companyNumber})` });
+  }
+  const addrA = normalizeAddress(a.addressLine);
+  if (addrA && samePostcode && addrA === normalizeAddress(b.addressLine)) {
+    hits.push({ score: 80, reason: "Same street address and postcode" });
   }
   const sharedEmail = a.emails.find((e) => b.emails.includes(e));
   if (sharedEmail) hits.push({ score: 90, reason: `Same email (${sharedEmail})` });
@@ -63,6 +72,7 @@ export async function findDuplicates(db: Db | Tx, profile: DupProfile): Promise<
   if (profile.postcode) or.push({ postcode: profile.postcode });
   if (profile.city) or.push({ city: { equals: profile.city, mode: "insensitive" } });
   if (profile.normalizedName) or.push({ normalizedName: profile.normalizedName });
+  if (profile.companyNumber) or.push({ companyNumber: profile.companyNumber });
   const contactValues = [...profile.emails, ...profile.phones];
   if (contactValues.length) or.push({ contacts: { some: { normalizedValue: { in: contactValues } } } });
   if (or.length === 0) return [];
@@ -81,6 +91,8 @@ export async function findDuplicates(db: Db | Tx, profile: DupProfile): Promise<
       websiteDomain: true,
       postcode: true,
       city: true,
+      companyNumber: true,
+      addressLine: true,
       contacts: { select: { type: true, normalizedValue: true } },
     },
     take: 1000,
@@ -94,6 +106,8 @@ export async function findDuplicates(db: Db | Tx, profile: DupProfile): Promise<
       websiteDomain: c.websiteDomain,
       postcode: c.postcode,
       city: c.city,
+      companyNumber: c.companyNumber,
+      addressLine: c.addressLine,
       emails: c.contacts.filter((x) => x.type === "EMAIL").map((x) => x.normalizedValue),
       phones: c.contacts.filter((x) => x.type === "PHONE").map((x) => x.normalizedValue),
     });

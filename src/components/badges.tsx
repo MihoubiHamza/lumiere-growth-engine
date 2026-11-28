@@ -41,7 +41,14 @@ export function ScoreBadge({ score }: { score: number | null }) {
   );
 }
 
-export function OriginBadge({ origin }: { origin: "FICTIONAL" | "TEST" }) {
+export function OriginBadge({ origin }: { origin: "FICTIONAL" | "TEST" | "REAL" }) {
+  if (origin === "REAL") {
+    return (
+      <span className="inline-flex h-5 items-center rounded border border-sky-500/50 px-1.5 text-[10px] font-medium tracking-wide text-sky-700 uppercase dark:text-sky-300">
+        Real
+      </span>
+    );
+  }
   return (
     <span className="inline-flex h-5 items-center rounded border border-dashed px-1.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
       {origin === "FICTIONAL" ? "Fictional" : "Test"}

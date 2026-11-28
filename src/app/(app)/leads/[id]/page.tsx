@@ -14,6 +14,7 @@ import {
   WEBSITE_STATUS_LABEL,
 } from "@/lib/leads/constants";
 import { SCORE_DISCLAIMER } from "@/lib/safety";
+import type { ScoreFactor } from "@/lib/leads/scoring";
 import { defaultReminderDue, formatDate, formatDateTime } from "@/lib/format";
 import { OriginBadge, ScoreBadge, StageBadge } from "@/components/badges";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -33,6 +34,22 @@ import {
   verifyLegalAction,
 } from "../actions";
 import { ContactForm, LegalStatusForm, NoteForm, ReminderForm } from "./panels";
+
+const SOURCE_LABEL: Record<string, string> = {
+  CSV_IMPORT: "CSV import",
+  SAMPLE: "Fictional sample",
+  MANUAL: "Added by hand",
+  OPENSTREETMAP: "OpenStreetMap",
+  WEBSITE: "Business website",
+  COMPANIES_HOUSE: "Companies House",
+};
+
+const CH_MATCH_LABEL: Record<string, string> = {
+  NOT_CHECKED: "Not checked",
+  NO_RELIABLE_MATCH: "No reliable match",
+  POSSIBLE_MATCH: "Possible match: verify by hand",
+  MATCHED_BY_WEBSITE_NUMBER: "Matched by the company number on its website (legal status still unverified)",
+};
 
 export async function generateMetadata({ params }: PageProps<"/leads/[id]">): Promise<Metadata> {
   const { id } = await params;
@@ -78,6 +95,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
   });
 
   const q = lead.qualifications[0];
+  const factors = (q?.factors ?? []) as unknown as ScoreFactor[];
   const painPoints = (q?.painPoints ?? []) as string[];
   const missing = (q?.missingInfo ?? []) as string[];
   const defaultDue = defaultReminderDue();
@@ -175,7 +193,23 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
                       / 100 · {q.scorerName} scorer v{q.scorerVersion} · {formatDateTime(q.createdAt)}
                     </span>
                   </div>
-                  <p>{q.explanation}</p>
+                  {factors.length ? (
+                    <table className="w-full text-sm">
+                      <tbody>
+                        {factors.map((f) => (
+                          <tr key={f.name} className="border-b last:border-0">
+                            <td className="py-1.5 pr-3">{f.name}</td>
+                            <td className="py-1.5 pr-3 text-right tabular-nums">
+                              {f.points}/{f.max}
+                            </td>
+                            <td className="py-1.5 text-muted-foreground">{f.evidence}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <p>{q.explanation}</p>
+                  )}
                   {painPoints.length ? (
                     <div>
                       <h3 className="mb-1 font-medium">Possible pain points</h3>
@@ -315,7 +349,35 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
                   ) : null}
                 </Row>
                 <Row label="Website status">{WEBSITE_STATUS_LABEL[lead.websiteStatus]}</Row>
-                <Row label="Booking platform">{lead.bookingPlatform}</Row>
+                <Row label="Booking platform">
+                  {lead.bookingPlatform}
+                  {lead.bookingUrl ? (
+                    <a href={lead.bookingUrl} target="_blank" rel="noreferrer noopener" className="ml-1 text-xs underline">
+                      booking page
+                    </a>
+                  ) : null}
+                </Row>
+                <Row label="Contact page">
+                  {lead.contactPageUrl ? (
+                    <a href={lead.contactPageUrl} target="_blank" rel="noreferrer noopener" className="underline">
+                      {lead.contactPageUrl.replace(/^https?:\/\//, "")}
+                    </a>
+                  ) : null}
+                </Row>
+                <Row label="Social links">
+                  {lead.socialLinks.length
+                    ? lead.socialLinks.map((u) => (
+                        <a key={u} href={u} target="_blank" rel="noreferrer noopener" className="mr-2 underline">
+                          {new URL(u).hostname.replace(/^www\./, "")}
+                        </a>
+                      ))
+                    : null}
+                </Row>
+                <Row label="Companies House">
+                  {CH_MATCH_LABEL[lead.companiesHouseMatch]}
+                  {lead.companyStatus ? ` · ${lead.companyStatus}` : ""}
+                  {lead.companiesHouseNote ? <span className="block text-xs text-muted-foreground">{lead.companiesHouseNote}</span> : null}
+                </Row>
                 <Row label="Services">{lead.services.join(", ")}</Row>
                 <Row label="Address">{[lead.addressLine, lead.city, lead.postcode, lead.region, lead.countryCode].filter(Boolean).join(", ")}</Row>
               </dl>
@@ -441,7 +503,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
               {lead.sources.map((s) => (
                 <div key={s.id} className="rounded-lg border p-2.5">
                   <p className="font-medium">
-                    {s.type === "CSV_IMPORT" ? "CSV import" : s.type === "SAMPLE" ? "Fictional sample" : "Added by hand"}
+                    {SOURCE_LABEL[s.type]}
+                    {s.licence ? ` · ${s.licence}` : ""}
                     {s.importRun ? ` · ${s.importRun.fileName}` : ""}
                   </p>
                   <p className="text-xs text-muted-foreground">

@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/badges";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { UploadForm } from "./upload-form";
+import { realDataGate } from "@/lib/real-data-gate";
 
 export const metadata: Metadata = { title: "Import / Export" };
 
@@ -39,7 +40,7 @@ export default async function ImportPage() {
             <CardDescription>{FICTIONAL_HINT}</CardDescription>
           </CardHeader>
           <CardContent>
-            <UploadForm />
+            <UploadForm allowReal={(await realDataGate(prisma)).open} />
           </CardContent>
         </Card>
         <Card>

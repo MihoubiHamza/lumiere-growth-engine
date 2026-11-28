@@ -1,14 +1,15 @@
 // Background worker (pg-boss on the same local PostgreSQL).
-// Phase 1 jobs: mark due reminders every minute; clean expired sessions daily.
-// No job in this worker sends email or calls an external service.
+// Jobs: due reminders (every minute), session cleanup (daily), and lead
+// discovery (collect + enrich). Nothing here sends email or calls an AI service.
+// Real-data discovery jobs only run while the real-data gate is open.
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
 import { prisma } from "@/lib/db";
+import { QUEUES, ensureQueues } from "@/lib/queue";
 import { markDueReminders } from "@/lib/reminders";
 import { deleteExpiredSessions, deleteOldLoginAttempts } from "@/lib/auth/sessions";
-
-const REMINDERS = "reminders-due-scan";
-const CLEANUP = "auth-cleanup";
+import { fixtureProviders, realProviders, type ProviderSet } from "@/lib/discovery/providers";
+import { registerDiscoveryWorkers } from "@/lib/discovery/worker";
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -16,25 +17,35 @@ async function main() {
   const boss = new PgBoss(url);
   boss.on("error", (err) => console.error("[worker] pg-boss error:", err));
   await boss.start();
+  await ensureQueues(boss);
 
-  await boss.createQueue(REMINDERS);
-  await boss.createQueue(CLEANUP);
-  await boss.schedule(REMINDERS, "* * * * *");
-  await boss.schedule(CLEANUP, "15 3 * * *");
+  await boss.schedule(QUEUES.reminders, "* * * * *");
+  await boss.schedule(QUEUES.cleanup, "15 3 * * *");
 
-  await boss.work(REMINDERS, async () => {
+  await boss.work(QUEUES.reminders, async () => {
     const n = await markDueReminders(prisma);
     if (n) console.log(`[worker] ${n} reminder(s) now due`);
   });
-  await boss.work(CLEANUP, async () => {
+  await boss.work(QUEUES.cleanup, async () => {
     const s = await deleteExpiredSessions(prisma);
     const a = await deleteOldLoginAttempts(prisma);
     console.log(`[worker] cleanup: ${s} expired session(s), ${a} old login attempt(s)`);
   });
 
-  // Catch up once at start, without waiting for the first cron tick.
+  // One provider set per kind, kept for the life of the process (robots.txt
+  // cache, per-host politeness). Real providers are only built when needed.
+  const fixtures = fixtureProviders();
+  let real: ProviderSet | null = null;
+  // Tests can shorten the retry delay; normal runs use the defaults in src/lib/queue.ts.
+  const retryDelay = Number(process.env.LGE_ENRICH_RETRY_DELAY_SECONDS);
+  await registerDiscoveryWorkers(boss, prisma, {
+    providersFor: (job) => (job.source === "FIXTURE" ? fixtures : (real ??= realProviders())),
+    enrichOverrides: retryDelay > 0 ? { retryDelay, retryBackoff: false } : undefined,
+    log: (m) => console.log(m),
+  });
+
   await markDueReminders(prisma);
-  console.log("[worker] running. Ctrl+C to stop.");
+  console.log("[worker] running (reminders, cleanup, discovery). Ctrl+C to stop.");
 
   const stop = async () => {
     console.log("[worker] stopping …");

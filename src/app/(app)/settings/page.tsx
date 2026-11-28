@@ -6,19 +6,20 @@ import { requireUser } from "@/lib/auth/server";
 import { pendingTotpSecret } from "@/lib/auth/login";
 import { otpauthUri } from "@/lib/auth/totp";
 import { SAFETY } from "@/lib/safety";
+import { REAL_DATA_CONFIRMATION, REAL_DATA_ENV_KEY, REAL_DATA_ENV_VALUE, realDataGate } from "@/lib/real-data-gate";
 import { formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/badges";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { beginTotpAction } from "./actions";
 import { ConfirmTotpForm, DisableTotpForm } from "./totp-forms";
+import { RealDataForm } from "./real-data-form";
 
 export const metadata: Metadata = { title: "Settings" };
 
 const SAFETY_ROWS: { label: string; on: boolean; detail: string }[] = [
   { label: "Email sending", on: SAFETY.outreachEnabled, detail: "No email provider is connected. Nothing can be sent." },
   { label: "External AI calls", on: SAFETY.externalAiCalls, detail: "Scoring is a local, rule-based placeholder." },
-  { label: "Real prospect data", on: SAFETY.realProspectDataAllowed, detail: "Only example domains and Ofcom drama numbers are accepted." },
   { label: "Payments", on: SAFETY.paymentsEnabled, detail: "No payment provider is connected." },
 ];
 
@@ -27,6 +28,7 @@ export default async function SettingsPage() {
   const full = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
   const pending = full.totpEnabledAt ? null : await pendingTotpSecret(prisma, user.id);
   const qr = pending ? await QRCode.toDataURL(otpauthUri(pending, full.email), { margin: 1, width: 180 }) : null;
+  const gate = await realDataGate(prisma);
   const [audit, sessions] = await Promise.all([
     prisma.auditLog.findMany({ orderBy: { id: "desc" }, take: 30, include: { actor: { select: { name: true } } } }),
     prisma.session.count({ where: { userId: user.id, mfaPending: false, expiresAt: { gt: new Date() } } }),
@@ -86,10 +88,48 @@ export default async function SettingsPage() {
         </Card>
       </div>
 
+      <Card id="real-data">
+        <CardHeader>
+          <CardTitle>Real-data discovery</CardTitle>
+          <CardDescription>
+            Off by default. Turn it on only after the Algerian legal review (docs/compliance/algeria-law-18-07.md). It needs two keys, and every
+            change is audit-logged.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 text-sm">
+          <ul className="grid gap-2">
+            <li className="flex items-start gap-2">
+              {gate.envKeySet ? <CheckIcon className="mt-0.5 size-4 text-amber-600" /> : <XIcon className="mt-0.5 size-4 text-emerald-600" />}
+              <span>
+                <span className="font-medium">Key 1, .env:</span> {gate.envKeySet ? "set" : "not set"}. Add it by hand only after the legal review:{" "}
+                <code className="rounded bg-muted px-1 text-xs">
+                  {REAL_DATA_ENV_KEY}={REAL_DATA_ENV_VALUE}
+                </code>
+                , then restart the app and the worker.
+              </span>
+            </li>
+            <li className="flex items-start gap-2">
+              {gate.settingOn ? <CheckIcon className="mt-0.5 size-4 text-amber-600" /> : <XIcon className="mt-0.5 size-4 text-emerald-600" />}
+              <span>
+                <span className="font-medium">Key 2, this switch:</span> {gate.settingOn ? "on" : "off"}
+                {gate.settingChangedAt ? ` (changed ${formatDateTime(gate.settingChangedAt)})` : ""}.
+              </span>
+            </li>
+          </ul>
+          <p className={gate.open ? "font-medium text-amber-700 dark:text-amber-300" : "font-medium text-emerald-700 dark:text-emerald-300"}>
+            {gate.open ? "Real-data discovery is ON." : "Real-data discovery is OFF. Fictional mode only."}
+          </p>
+          <RealDataForm settingOn={gate.settingOn} envKeySet={gate.envKeySet} sentence={REAL_DATA_CONFIRMATION} />
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
-          <CardTitle>Phase 1 safety boundaries</CardTitle>
-          <CardDescription>Fixed in code (src/lib/safety.ts). Changing them needs a code change and review, not a setting.</CardDescription>
+          <CardTitle>Fixed safety boundaries</CardTitle>
+          <CardDescription>
+            Fixed in code (src/lib/safety.ts). Changing them needs a code change and review, not a setting. Fictional and test records always pass the
+            fictional-data guard.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <ul className="divide-y text-sm">

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireUser, getSessionToken } from "@/lib/auth/server";
 import { beginTotpEnrolment, confirmTotpEnrolment, disableTotp } from "@/lib/auth/login";
+import { setRealDataSetting } from "@/lib/real-data-gate";
 import type { ActionState } from "@/components/forms";
 
 export async function beginTotpAction() {
@@ -28,4 +29,13 @@ export async function disableTotpAction(_prev: ActionState, fd: FormData): Promi
   if (!ok) return { error: "That code didn't match." };
   revalidatePath("/settings");
   return { ok: true, message: "Two-factor authentication is off. Other sessions were signed out." };
+}
+
+export async function realDataSettingAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  const on = fd.get("on") === "1";
+  const res = await setRealDataSetting(prisma, { on, confirmation: String(fd.get("confirmation") ?? ""), actorId: user.id });
+  if (!res.ok) return { error: res.error };
+  revalidatePath("/", "layout");
+  return { ok: true, message: on ? "Real-data discovery is ON." : "Real-data discovery is OFF." };
 }

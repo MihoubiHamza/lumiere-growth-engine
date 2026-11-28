@@ -14,7 +14,7 @@ import type { ActionState } from "@/components/forms";
 export async function uploadCsvAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
   const user = await requireUser();
   if (fd.get("confirmFictional") !== "on") {
-    return { error: "Confirm that the file contains fictional or test data only. Real prospect data is blocked in Phase 1." };
+    return { error: "Tick the confirmation box first. Real business data is only accepted while real-data discovery is on (Settings)." };
   }
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a CSV file." };
@@ -28,6 +28,7 @@ export async function uploadCsvAction(_prev: ActionState, fd: FormData): Promise
     const run = await previewImport(prisma, { text, fileName: file.name, dataOrigin: origin, actorId: user.id });
     runId = run.id;
   } catch (err) {
+    if (err instanceof Error && err.name === "RealDataGateClosed") return { error: err.message };
     console.error(err);
     return { error: "The file could not be read." };
   }

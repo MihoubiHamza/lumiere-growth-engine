@@ -13,6 +13,7 @@ import { FICTIONAL_HINT, fictionalProblems } from "@/lib/leads/fictional-guard";
 import { domainOf, normalizeEmail, normalizeName, normalizePhone, normalizePostcode, normalizeUrl } from "@/lib/leads/normalize";
 import { leadInputSchema, splitList, type LeadInput } from "@/lib/leads/schemas";
 import { createLeadInTx, LeadError } from "@/lib/leads/service";
+import { assertRealDataAllowed } from "@/lib/real-data-gate";
 
 export interface RowError {
   row: number; // 1-based data row (header is row 0)
@@ -119,7 +120,8 @@ export function parseLeadCsv(text: string, dataOrigin: DataOrigin): ParsedCsv {
       } else discoveredAt = d.toISOString();
     }
 
-    if (res.success) {
+    // Fictional/test files must be visibly fictional. REAL files need the gate (checked in previewImport).
+    if (res.success && dataOrigin !== "REAL") {
       const websiteDomain = domainOf(res.data.websiteUrl ?? null);
       const problems = fictionalProblems({
         websiteDomain,
@@ -169,6 +171,7 @@ export async function previewImport(
   db: Db,
   args: { text: string; fileName: string; dataOrigin: DataOrigin; actorId: string },
 ) {
+  if (args.dataOrigin === "REAL") await assertRealDataAllowed(db);
   const parsed = parseLeadCsv(args.text, args.dataOrigin);
 
   for (let i = 0; i < parsed.rows.length; i++) {

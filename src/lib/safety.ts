@@ -6,13 +6,14 @@ export const SAFETY = {
   outreachEnabled: false,
   /** Lead scoring is deterministic and local; no external AI API is called. */
   externalAiCalls: false,
-  /** Only fictional/test records; real prospect data is blocked until legal review. */
-  realProspectDataAllowed: false,
   /** No payment provider is connected. */
   paymentsEnabled: false,
   /** No hosting: the app and database listen on 127.0.0.1 only. */
   localOnly: true,
 } as const;
 
+// Real prospect data is not a constant: it is the two-key real-data gate in
+// src/lib/real-data-gate.ts (an .env key plus a Settings switch), closed by default.
+
 export const SCORE_DISCLAIMER =
-  "A lead score is a sales-fit estimate only. It is not evidence that a business may lawfully receive marketing.";
+  "A lead score is a rule-based sales-fit estimate (not AI). It is not evidence that a business may lawfully receive marketing.";

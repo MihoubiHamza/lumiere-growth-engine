@@ -56,7 +56,7 @@ test("search, filter and open a lead, then move it through the pipeline with a n
 
   await page.getByRole("link", { name: "The Copper Comb" }).click();
   await expect(page.getByRole("heading", { name: "The Copper Comb" })).toBeVisible();
-  await expect(page.getByText("A lead score is a sales-fit estimate only")).toBeVisible();
+  await expect(page.getByText("A lead score is a rule-based sales-fit estimate")).toBeVisible();
 
   await page.getByLabel("Pipeline stage").selectOption("INTERESTED");
   await page.getByPlaceholder("Why the move?").fill("Owner asked for a demo");
@@ -152,7 +152,7 @@ test("pipeline board moves a lead between stages", async ({ page }) => {
 test("settings shows safety boundaries and the append-only audit log", async ({ page }) => {
   await login(page);
   await page.goto("/settings");
-  await expect(page.getByText("Phase 1 safety boundaries")).toBeVisible();
+  await expect(page.getByText("Fixed safety boundaries")).toBeVisible();
   await expect(page.getByText("Off · No email provider is connected.")).toBeVisible();
   await expect(page.getByRole("cell", { name: "lead.merge" }).first()).toBeVisible();
 });

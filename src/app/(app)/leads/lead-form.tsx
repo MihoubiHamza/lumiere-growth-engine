@@ -11,7 +11,7 @@ import { Field, FormMessage, NativeSelect, SubmitButton, type ActionState } from
 
 type Action = (prev: ActionState, fd: FormData) => Promise<ActionState>;
 
-export function LeadForm({ action, lead, mode }: { action: Action; lead?: Business; mode: "create" | "edit" }) {
+export function LeadForm({ action, lead, mode, allowReal = false }: { action: Action; lead?: Business; mode: "create" | "edit"; allowReal?: boolean }) {
   const [state, formAction] = useActionState<ActionState, FormData>(action, {});
   const fe = state.fieldErrors ?? {};
   // After an error, refill from what was submitted (React resets forms after an action).
@@ -63,6 +63,7 @@ export function LeadForm({ action, lead, mode }: { action: Action; lead?: Busine
             <NativeSelect id="dataOrigin" name="dataOrigin" defaultValue={v("dataOrigin", lead?.dataOrigin ?? DataOrigin.FICTIONAL)}>
               <option value={DataOrigin.FICTIONAL}>Fictional sample</option>
               <option value={DataOrigin.TEST}>Test record</option>
+              {allowReal || lead?.dataOrigin === DataOrigin.REAL ? <option value={DataOrigin.REAL}>Real business</option> : null}
             </NativeSelect>
           </Field>
         </CardContent>
@@ -134,7 +135,7 @@ export function LeadForm({ action, lead, mode }: { action: Action; lead?: Busine
             <label className="flex items-start gap-2 text-sm sm:col-span-2">
               <input type="checkbox" name="confirmFictional" defaultChecked={state.values?.confirmFictional === "on"} className="mt-0.5 size-4 accent-primary" />
               <span>
-                This record is fictional or test data, not a real business or person.
+                {allowReal ? "I have checked where this record comes from (real data is allowed only after the legal review)." : "This record is fictional or test data, not a real business or person."}
                 {fe.confirmFictional ? <span className="block text-xs text-destructive">{fe.confirmFictional}</span> : null}
               </span>
             </label>

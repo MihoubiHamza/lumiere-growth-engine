@@ -1,7 +1,9 @@
-// Lead qualification. Phase 1 uses a deterministic, rule-based scorer that runs
-// locally (no AI API). The LeadScorer interface lets an AI-backed scorer plug in
-// later, behind a fake provider in tests.
+// Lead qualification: a transparent, rule-based score (not AI).
+// Version 2 scores six commercial factors that add up to 100 and reports every
+// factor, including those that scored 0. Legal status is NOT part of the score:
+// commercial fit and legal eligibility are kept completely separate.
 import { sha256Hex } from "@/lib/crypto";
+import { findServices } from "@/lib/leads/services-vocab";
 
 export interface ScoringInput {
   name: string;
@@ -13,15 +15,25 @@ export interface ScoringInput {
   independence: string;
   legalForm: string;
   legalStatus: string;
+  addressLine?: string | null;
   city: string | null;
   postcode: string | null;
   hasEmail: boolean;
   hasPhone: boolean;
+  hasContactPage?: boolean;
   hasSourceUrl: boolean;
+}
+
+export interface ScoreFactor {
+  name: string;
+  points: number;
+  max: number;
+  evidence: string;
 }
 
 export interface ScoringResult {
   score: number;
+  factors: ScoreFactor[];
   explanation: string;
   painPoints: string[];
   valueProposition: string;
@@ -35,79 +47,117 @@ export interface LeadScorer {
   score(input: ScoringInput): Promise<ScoringResult>;
 }
 
-const SALON_CATEGORIES = new Set(["HAIR_SALON", "BARBER", "BEAUTY_SALON", "NAIL_SALON", "SPA"]);
+const CORE = new Set(["HAIR_SALON", "BARBER", "BEAUTY_SALON", "NAIL_SALON"]);
+const EXTRA_APPOINTMENT_WORDS = /\b(cuts?|trims?|shaves?|treatments?|appointments?)\b/i;
+
+export function isAppointmentService(s: string) {
+  return findServices(s).length > 0 || EXTRA_APPOINTMENT_WORDS.test(s);
+}
 
 export class DeterministicScorer implements LeadScorer {
-  readonly name = "deterministic";
-  readonly version = "1";
+  readonly name = "rule-based";
+  readonly version = "2";
 
   async score(i: ScoringInput): Promise<ScoringResult> {
-    const parts: { points: number; why: string }[] = [];
-    const pain: string[] = [];
-    const missing: string[] = [];
+    const factors: ScoreFactor[] = [];
 
-    if (SALON_CATEGORIES.has(i.category)) parts.push({ points: 10, why: "salon-type business" });
+    // 1. Category relevance (20)
+    if (CORE.has(i.category)) factors.push({ name: "Category relevance", points: 20, max: 20, evidence: "Appointment-based salon (core market)" });
+    else if (i.category === "SPA") factors.push({ name: "Category relevance", points: 15, max: 20, evidence: "Spa (appointment-based, adjacent market)" });
+    else factors.push({ name: "Category relevance", points: 5, max: 20, evidence: "Other category" });
 
-    if (i.websiteStatus === "WORKING") parts.push({ points: 15, why: "working website" });
-    else if (i.websiteStatus === "NONE") pain.push("No website, so customers can only ask by phone or social media.");
-    else if (i.websiteStatus === "BROKEN") pain.push("Website appears broken, so enquiries may be lost.");
-    else missing.push("Website status not checked");
+    // 2. Website availability (15)
+    if (i.websiteStatus === "WORKING") factors.push({ name: "Website availability", points: 15, max: 15, evidence: "Website works" });
+    else if (i.websiteUrl && i.websiteStatus === "UNKNOWN") factors.push({ name: "Website availability", points: 8, max: 15, evidence: "Website listed, not checked yet" });
+    else if (i.websiteUrl && i.websiteStatus === "BROKEN") factors.push({ name: "Website availability", points: 3, max: 15, evidence: "Website listed but could not be loaded" });
+    else factors.push({ name: "Website availability", points: 0, max: 15, evidence: "No website" });
 
-    if (i.hasEmail) parts.push({ points: 15, why: "publicly listed business email" });
-    else missing.push("No business email recorded");
-    if (i.hasPhone) parts.push({ points: 10, why: "publicly listed phone" });
-
-    if (i.bookingPlatform) {
-      parts.push({ points: 10, why: `uses a booking platform (${i.bookingPlatform})` });
-      pain.push("Questions about prices, services and availability still reach staff outside the booking page.");
-    } else {
-      if (i.hasPhone) {
-        parts.push({ points: 10, why: "bookings appear to be handled by phone or messages" });
-        pain.push("Appointments seem to be booked by phone or messages, which ties up staff and misses after-hours enquiries.");
-      }
-      missing.push("Booking platform not identified");
+    // 3. Public contact channels (20)
+    const channels: string[] = [];
+    let contactPts = 0;
+    if (i.hasEmail) {
+      contactPts += 10;
+      channels.push("email (+10)");
     }
+    if (i.hasPhone) {
+      contactPts += 7;
+      channels.push("phone (+7)");
+    }
+    if (i.hasContactPage) {
+      contactPts += 3;
+      channels.push("contact page (+3)");
+    }
+    factors.push({ name: "Public contact channels", points: contactPts, max: 20, evidence: channels.length ? channels.join(", ") : "No public email, phone or contact page" });
 
-    if (i.independence === "INDEPENDENT") parts.push({ points: 15, why: "independent business (decides locally)" });
-    else if (i.independence === "CHAIN") {
-      parts.push({ points: -10, why: "part of a chain (central systems likely)" });
-    } else if (i.independence === "UNKNOWN") missing.push("Independent / chain / franchise not confirmed");
+    // 4. Appointment-related services (15)
+    const appt = i.services.filter(isAppointmentService);
+    const apptPts = appt.length >= 3 ? 15 : appt.length >= 1 ? 8 : 0;
+    factors.push({
+      name: "Appointment-related services",
+      points: apptPts,
+      max: 15,
+      evidence: appt.length ? `${appt.length} listed: ${appt.slice(0, 6).join(", ")}` : "No appointment services recorded",
+    });
 
-    if (i.services.length >= 3) {
-      parts.push({ points: 10, why: `${i.services.length} services listed (more enquiries to answer)` });
-      pain.push("Several services and prices to explain, which an assistant can answer instantly.");
-    } else if (i.services.length === 0) missing.push("Services not recorded");
+    // 5. Booking platform presence (15)
+    factors.push(
+      i.bookingPlatform
+        ? { name: "Booking platform", points: 15, max: 15, evidence: `Takes bookings online (${i.bookingPlatform})` }
+        : { name: "Booking platform", points: 0, max: 15, evidence: "None identified" },
+    );
 
-    if (i.legalStatus === "VERIFIED_MANUAL") parts.push({ points: 5, why: "legal status verified" });
-    else missing.push("Legal status (company / sole trader / partnership) not verified");
+    // 6. Completeness (15)
+    const checks: [string, boolean][] = [
+      ["name", Boolean(i.name)],
+      ["street address", Boolean(i.addressLine)],
+      ["postcode", Boolean(i.postcode)],
+      ["town/city", Boolean(i.city)],
+      ["website", Boolean(i.websiteUrl)],
+      ["email or phone", i.hasEmail || i.hasPhone],
+      ["services", i.services.length > 0],
+      ["source URL", i.hasSourceUrl],
+    ];
+    const present = checks.filter(([, ok]) => ok).length;
+    const missingFields = checks.filter(([, ok]) => !ok).map(([n]) => n);
+    factors.push({
+      name: "Completeness",
+      points: Math.round((15 * present) / checks.length),
+      max: 15,
+      evidence: `${present} of ${checks.length} key fields${missingFields.length ? ` (missing: ${missingFields.join(", ")})` : ""}`,
+    });
+
+    const score = Math.max(0, Math.min(100, factors.reduce((s, f) => s + f.points, 0)));
+    const explanation = `Rule-based score ${score}/100 (not AI). ` + factors.map((f) => `${f.name}: ${f.points}/${f.max} — ${f.evidence}`).join("; ") + ".";
+
+    const pain: string[] = [];
+    if (!i.websiteUrl) pain.push("No website, so customers can only ask by phone or social media.");
+    else if (i.websiteStatus === "BROKEN") pain.push("Website appears broken, so enquiries may be lost.");
+    if (i.bookingPlatform) pain.push("Questions about prices, services and availability still reach staff outside the booking page.");
+    else if (i.hasPhone) pain.push("Appointments seem to be booked by phone or messages, which ties up staff and misses after-hours enquiries.");
+    if (appt.length >= 3) pain.push("Several services and prices to explain, which an assistant can answer instantly.");
+
+    const missing: string[] = [];
+    if (!i.hasEmail) missing.push("No business email recorded");
+    if (!i.bookingPlatform) missing.push("Booking platform not identified");
+    if (i.websiteUrl && i.websiteStatus === "UNKNOWN") missing.push("Website not checked");
+    if (i.independence === "UNKNOWN") missing.push("Independent / chain / franchise not confirmed");
+    // Listed for the human, never scored:
+    if (i.legalStatus !== "VERIFIED_MANUAL") missing.push("Legal status (company / sole trader / partnership) not verified");
     if (i.legalForm === "UNKNOWN") missing.push("Legal form unknown");
-
-    if (i.city || i.postcode) parts.push({ points: 5, why: "location recorded" });
-    else missing.push("Location not recorded");
     if (!i.hasSourceUrl) missing.push("No source URL for the lead");
-
-    const raw = parts.reduce((s, p) => s + p.points, 0);
-    const score = Math.max(0, Math.min(100, raw));
-
-    const explanation =
-      parts.length === 0
-        ? "No positive signals recorded yet."
-        : `Score ${score}/100 from: ` + parts.map((p) => `${p.why} (${p.points >= 0 ? "+" : ""}${p.points})`).join("; ") + ".";
 
     const valueProposition = i.bookingPlatform
       ? `Yasmine answers ${i.name}'s customer questions on chat and messages around the clock and sends them to the existing booking flow.`
       : `Yasmine answers ${i.name}'s customer questions and books, moves and cancels appointments in English, French, Spanish and Arabic, day and night.`;
+    const outreachAngle = pain.length ? `Lead with: ${pain[0]}` : "Not enough information for a specific angle yet. Verify the business first.";
 
-    const outreachAngle = pain.length
-      ? `Lead with: ${pain[0]}`
-      : "Not enough information for a specific angle yet. Verify the business first.";
-
-    return { score, explanation, painPoints: pain, valueProposition, outreachAngle, missingInfo: missing };
+    return { score, factors, explanation, painPoints: pain, valueProposition, outreachAngle, missingInfo: missing };
   }
 }
 
 export function scoringInputHash(i: ScoringInput): string {
-  return sha256Hex(JSON.stringify(i, Object.keys(i).sort()));
+  const sorted = Object.fromEntries(Object.keys(i).sort().map((k) => [k, (i as unknown as Record<string, unknown>)[k]]));
+  return sha256Hex(JSON.stringify(sorted));
 }
 
 export const defaultScorer: LeadScorer = new DeterministicScorer();

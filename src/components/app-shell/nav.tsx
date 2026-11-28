@@ -23,7 +23,7 @@ type Item = { href: string; label: string; icon: React.ComponentType<{ className
 
 const ITEMS: Item[] = [
   { href: "/", label: "Overview", icon: LayoutDashboardIcon },
-  { href: "/find", label: "Find Leads", icon: SearchIcon, phase: 2 },
+  { href: "/find", label: "Find Leads", icon: SearchIcon },
   { href: "/leads", label: "Lead Database", icon: DatabaseIcon },
   { href: "/import", label: "Import / Export", icon: UploadIcon },
   { href: "/duplicates", label: "Duplicates", icon: CopyIcon },

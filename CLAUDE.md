@@ -7,11 +7,15 @@ Next.js 16 has breaking changes: read `AGENTS.md` and `node_modules/next/dist/do
 
 - No real emails, no email provider, no automated outreach.
 - No external AI API calls. Scoring is `DeterministicScorer` (`src/lib/leads/scoring.ts`).
-- No real prospect data. `src/lib/leads/fictional-guard.ts` rejects non-example domains and non-Ofcom-drama phone numbers. `DataOrigin` has no "real" value on purpose.
+- Real prospect data only through the two-key real-data gate (`src/lib/real-data-gate.ts`): the `.env` key plus the Settings switch. Both are off until the legal review. FICTIONAL/TEST records always pass `src/lib/leads/fictional-guard.ts`.
+- Fictional fixtures (`src/lib/discovery/fixtures/`) use only `.example` hosts and Ofcom drama numbers, including their source URLs.
+- Discovery: no public Overpass or Nominatim; no scraping of Google Maps, Fresha, Treatwell, Booksy or LinkedIn; robots.txt and the limits in `docs/data-sources/website-enrichment.md`; Companies House matches only by the number on the business's own site.
+- Commercial score and legal eligibility stay separate: the scorer never reads legal status.
 - No payment integration, no hosting, no deployment, no purchases.
 - Never touch the receptionist repo, n8n, its Docker container, or the other client's bots.
 - Real-data imports and outreach stay blocked until Algerian Law 18-07/25-11 questions are reviewed by an Algerian lawyer or the ANPDP (`docs/compliance/algeria-law-18-07.md`).
 - The flags in `src/lib/safety.ts` are constants. Changing one needs a code change, a test change and a CHANGELOG entry.
+- Tests never contact external websites or APIs: use the fixtures and local test servers.
 - The `AuditLog` trigger stays. Never add code that updates or deletes audit rows.
 
 ## Rules for code
@@ -27,7 +31,7 @@ Next.js 16 has breaking changes: read `AGENTS.md` and `node_modules/next/dist/do
 ```powershell
 npm run db            # terminal 1: local PostgreSQL on 127.0.0.1:54329
 npm run dev           # app on http://127.0.0.1:3000
-npm run worker        # background jobs
+npm run worker        # background jobs (reminders, discovery)
 npm test              # unit + integration (throwaway database)
 npm run test:e2e      # Playwright against a production build + throwaway database
 npm run typecheck; npm run lint
@@ -36,5 +40,7 @@ npm run typecheck; npm run lint
 When the test count changes, update it in `README.md`. Every change gets a dated `CHANGELOG.md` entry: what, why, tests, and what was **not** done.
 
 ## Commits
+
+Only with the owner's approval.
 
 Imperative summary naming the area ("Leads: …", "Auth: …", "Import: …"), body with the why and the test count.

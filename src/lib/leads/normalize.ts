@@ -132,3 +132,21 @@ export function nameSimilarity(a: string, b: string): number {
   for (const n of gb.values()) total += n;
   return total === 0 ? 0 : (2 * overlap) / total;
 }
+
+const ADDRESS_WORDS: [RegExp, string][] = [
+  [/\bstreet\b/g, "st"],
+  [/\broad\b/g, "rd"],
+  [/\bavenue\b/g, "ave"],
+  [/\blane\b/g, "ln"],
+  [/\bplace\b/g, "pl"],
+  [/\bsquare\b/g, "sq"],
+  [/\bterrace\b/g, "ter"],
+];
+
+/** Lower-case street address with common abbreviations, for duplicate matching. */
+export function normalizeAddress(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let v = raw.toLowerCase().replace(/[.,#']/g, " ").replace(/\s+/g, " ").trim();
+  for (const [re, short] of ADDRESS_WORDS) v = v.replace(re, short);
+  return v || null;
+}

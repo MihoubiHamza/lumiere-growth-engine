@@ -1,33 +1,66 @@
-# OpenStreetMap as the first discovery source (Phase 2): research notes
+# OpenStreetMap: the first discovery source
 
-**Status:** research only. Nothing is built yet. Phase 2 starts only after the owner reviews this.
+**Status (Phase 2):** built and tested on **fictional fixtures** only. Reading real extracts is behind the real-data gate (off).
 
-## How we would get the data
-- **Not** the public Nominatim API: its usage policy forbids bulk or systematic queries and scraping.
-- **Not** heavy queries on the public Overpass instances.
-- **Use a regional extract** from Geofabrik: `europe/great-britain` (`.osm.pbf`, about 2 GB; covers Great Britain and Northern Ireland, but not the Isle of Man or the Channel Islands). Download once, filter locally (e.g. `osmium tags-filter` for `shop=hairdresser`, `shop=beauty`, `shop=massage`…), and re-download at most when Geofabrik updates.
-- Geofabrik's own download terms and fair-use expectations must be read and recorded before the first download.
+## How data is read
 
-## Licence (ODbL 1.0)
-- OSM data is under the Open Database Licence and may be used for any purpose, including commercial.
-- **Internal use** (inside Lumière only) is not "public use": no share-alike duty and, per the OSMF guidance, no attribution duty.
-- If we ever **publish** anything derived (a map, a public list, a dataset shared with others), we must:
-  - attribute: "© OpenStreetMap contributors, ODbL";
-  - offer the derivative database under ODbL when it is made public.
-- A filtered salon list is a **derivative database**. Keep it internal.
-- The CRM stores each lead's OSM id and the extract date as the source (`BusinessSource`), with `licence = "ODbL-1.0"`.
+| Method | Used? | Why |
+|---|---|---|
+| **Geofabrik regional extract** (`.osm.pbf`), read locally | **Yes** (real mode) | Download once, read offline. No load on OSM servers. |
+| Public **Overpass API** | No | Its usage guidance says commercial users should run their own instance or pay for a service. Lumière is commercial. |
+| Public **Nominatim** | No | Its policy forbids bulk or systematic use. |
+| Scraping Google Maps, Fresha, Treatwell, Booksy, LinkedIn | No | Forbidden by their terms. |
 
-## Data protection caveat
-- OSM tags can include a sole trader's name, phone or email. Those are personal data under UK GDPR **and** fall under Algerian Law 18-07 art. 37/44. This is blocked until the questions in `../compliance/algeria-law-18-07.md` are answered.
+- Reader: `src/lib/discovery/osm/sources.ts` (`PbfExtractSource`, using `osm-pbf-parser-node`).
+- It makes two streaming passes:
+  1. find matching nodes and ways;
+  2. collect the coordinates of the ways' nodes, so each way gets a centre point.
+- Relations are skipped (rare for shops).
+- **No geocoding service.** A radius search uses a built-in list of approximate UK city centres (`osm/area.ts`). Other options: a postcode area or district ("M", "M4"), or the `addr:city` tag.
 
-## Open checks before Phase 2
-1. Read and record Geofabrik's current terms and the extract update cadence.
-2. Confirm the OSMF attribution guideline for our exact use, from the live page.
-3. Decide which tags count as a salon.
-4. Decide how OSM ids map to our duplicate detection, given that OSM nodes and ways can both describe one shop.
+### When the gate is open (not now)
+
+1. Download a small regional extract from https://download.geofabrik.de/europe/great-britain/england.html (for Manchester: `greater-manchester-latest.osm.pbf`). Read and record Geofabrik's terms first.
+2. Put it in `.data/osm/` (git-ignored).
+3. In Find Leads, choose "OpenStreetMap extract" and the file.
+
+## Tags (checked against the OSM wiki)
+
+| Our category | Tags |
+|---|---|
+| Hairdresser | `shop=hairdresser` |
+| Barbershop (optional) | `shop=hairdresser` + `hairdresser=barber`; older data: `shop=hairdresser` + `male=yes` (not `female=yes`, not `unisex`); non-standard `shop=barber` |
+| Nail salon | `shop=beauty` + `beauty=nails` (nails only); non-standard `shop=nails` |
+| Beauty salon | any other `shop=beauty` (`beauty=waxing;skin_care;lashes…`) |
+
+- **Skipped:** `disused:shop`, `was:shop`, `disused=yes`, `abandoned=yes`, and retail shops such as `shop=cosmetics`.
+- `beauty=*` values become services (nails → Nails, skin_care → Facials…). A `beauty=*` tag on a hairdresser keeps it a hairdresser.
+- **Fields read:**
+  - name: `name`, falling back to `brand`;
+  - website: `website`, `contact:website`, `url`;
+  - phone: `phone`, `contact:phone`, `contact:mobile`;
+  - email: `email`, `contact:email`;
+  - address: `addr:*`;
+  - social links: `contact:facebook` / `instagram`.
+- A Facebook or booking-platform "website" is recorded as a social or booking link, not as the business's own site.
+
+## Honest handling of missing and outdated data
+
+- No name → "Unnamed hair salon (node/…)", flagged for review.
+- No address, or no contact details at all → flagged.
+- Last edited more than 3 years ago → flagged "may be out of date".
+- `brand` / `brand:wikidata` → flagged "may be a chain" (`brand:wikidata` sets independence to Chain on import).
+
+## Licence and attribution (ODbL 1.0)
+
+- Every candidate and imported source stores: the source URL (`openstreetmap.org/node/…`), licence `ODbL-1.0`, the discovery date, and the OSM last-edit date.
+- The Find Leads pages show "© OpenStreetMap contributors, ODbL 1.0".
+- Internal use only: the filtered salon list is a derivative database and must not be published. Publishing would trigger share-alike and attribution duties.
+- **Fictional fixtures link to `osm-fixture.example`, never to real OSM objects.** A real node with the same number would be an unrelated real place.
 
 ## Sources
-- Geofabrik Great Britain extract: https://download.geofabrik.de/europe/great-britain.html
-- OSMF Licence and Legal FAQ: https://osmfoundation.org/wiki/Licence/Licence_and_Legal_FAQ
-- OSMF Attribution Guidelines: https://osmfoundation.org/wiki/Licence/Attribution_Guidelines
-- OSM community attribution advice: https://wiki.openstreetmap.org/wiki/Community_attribution_advice
+
+- OSM wiki: [shop=hairdresser](https://wiki.openstreetmap.org/wiki/Tag:shop=hairdresser), [shop=beauty](https://wiki.openstreetmap.org/wiki/Tag:shop=beauty), [Key:beauty](https://wiki.openstreetmap.org/wiki/Key:beauty)
+- [Overpass API usage (OSM wiki)](https://wiki.openstreetmap.org/wiki/Overpass_API) and [Overpass commons](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html)
+- [Geofabrik Great Britain](https://download.geofabrik.de/europe/great-britain.html)
+- [OSMF Licence and Legal FAQ](https://osmfoundation.org/wiki/Licence/Licence_and_Legal_FAQ) and [Attribution Guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines)

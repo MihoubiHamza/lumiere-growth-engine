@@ -16,6 +16,7 @@ import { audit } from "@/lib/audit";
 import { STAGE_LABEL } from "@/lib/leads/constants";
 import { findDuplicates, orderPair, type DupCandidateResult } from "@/lib/leads/duplicates";
 import { FICTIONAL_HINT, fictionalProblems } from "@/lib/leads/fictional-guard";
+import { realDataGate } from "@/lib/real-data-gate";
 import {
   domainOf,
   normalizeEmail,
@@ -82,7 +83,23 @@ export function normalizeContact(type: ContactType, raw: string, countryCode = "
   }
 }
 
-function assertFictional(input: { websiteDomain?: string | null; emails?: string[]; phones?: string[] }) {
+type GuardInput = { websiteDomain?: string | null; emails?: string[]; phones?: string[] };
+
+/**
+ * FICTIONAL/TEST records must pass the fictional-data guard. REAL records are
+ * allowed only while the real-data gate is open (both keys).
+ */
+async function assertDataAllowed(tx: Tx, origin: string, input: GuardInput) {
+  if (origin === "REAL") {
+    if (!(await realDataGate(tx)).open) {
+      throw new LeadError("Real business data is switched off until the legal review is done (see Settings → Real-data discovery).");
+    }
+    return;
+  }
+  assertFictional(input);
+}
+
+function assertFictional(input: GuardInput) {
   const problems = fictionalProblems(input);
   if (problems.length) throw new LeadError(`${problems.join(" ")} ${FICTIONAL_HINT}`);
 }
@@ -120,10 +137,12 @@ export async function rescoreLead(tx: Tx, businessId: string, actorId: string | 
     independence: b.independence,
     legalForm: b.legalForm,
     legalStatus: b.legalStatus,
+    addressLine: b.addressLine,
     city: b.city,
     postcode: b.postcode,
     hasEmail: b.contacts.some((c) => c.type === ContactType.EMAIL && c.verification !== "INVALID"),
     hasPhone: b.contacts.some((c) => c.type === ContactType.PHONE && c.verification !== "INVALID"),
+    hasContactPage: Boolean(b.contactPageUrl) || b.contacts.some((c) => c.type === ContactType.WEB_FORM),
     hasSourceUrl: b.sources.some((s) => Boolean(s.sourceUrl)),
   };
   const inputHash = scoringInputHash(input);
@@ -142,6 +161,7 @@ export async function rescoreLead(tx: Tx, businessId: string, actorId: string | 
       valueProposition: result.valueProposition,
       outreachAngle: result.outreachAngle,
       missingInfo: result.missingInfo,
+      factors: result.factors as unknown as Prisma.InputJsonValue,
       inputHash,
     },
   });
@@ -168,6 +188,8 @@ export async function refreshDuplicates(tx: Tx, businessId: string): Promise<Dup
     websiteDomain: b.websiteDomain,
     postcode: b.postcode,
     city: b.city,
+    companyNumber: b.companyNumber,
+    addressLine: b.addressLine,
     emails: b.contacts.filter((c) => c.type === ContactType.EMAIL).map((c) => c.normalizedValue),
     phones: b.contacts.filter((c) => c.type === ContactType.PHONE).map((c) => c.normalizedValue),
   });
@@ -186,8 +208,29 @@ export async function refreshDuplicates(tx: Tx, businessId: string): Promise<Dup
 // ─── Create / update ───────────────────────────────────────────────────
 
 export interface NewLeadContacts {
-  emails?: { value: string; kind?: ContactKind }[];
-  phones?: string[];
+  /** sourceUrl: where this contact was found (defaults to the main source URL). */
+  emails?: { value: string; kind?: ContactKind; sourceUrl?: string | null }[];
+  phones?: (string | { value: string; sourceUrl?: string | null })[];
+}
+
+/** Columns that discovery may set besides the LeadInput fields. */
+export interface LeadExtraFields {
+  bookingUrl?: string | null;
+  contactPageUrl?: string | null;
+  socialLinks?: string[];
+  companyStatus?: string | null;
+  companiesHouseMatch?: "NOT_CHECKED" | "NO_RELIABLE_MATCH" | "POSSIBLE_MATCH" | "MATCHED_BY_WEBSITE_NUMBER";
+  companiesHouseNote?: string | null;
+  legalForm?: LegalForm;
+  websiteStatus?: "UNKNOWN" | "NONE" | "WORKING" | "BROKEN";
+}
+
+/** One piece of provenance for a field, from a specific source URL. */
+export interface EvidenceInput {
+  field: string;
+  value: string;
+  sourceUrl: string;
+  capturedAt: Date;
 }
 
 export interface LeadSourceInput {
@@ -205,6 +248,12 @@ export async function createLeadInTx(
     input: LeadInput;
     contacts?: NewLeadContacts;
     source: LeadSourceInput;
+    /** More sources (e.g. the business website, Companies House) for the same lead. */
+    extraSources?: (LeadSourceInput & { discoveredBusinessId?: string | null })[];
+    discoveredBusinessId?: string | null;
+    /** When given, replaces the automatic evidence (which credits everything to the main source). */
+    evidence?: EvidenceInput[];
+    extra?: LeadExtraFields;
     actorId: string | null;
     discoveredAt?: Date;
     scorer?: LeadScorer;
@@ -214,58 +263,94 @@ export async function createLeadInTx(
   const emails = (args.contacts?.emails ?? []).map((e) => {
     const v = normalizeEmail(e.value);
     if (!v) throw new LeadError(`"${e.value}" is not a valid email address.`, "email");
-    return { value: v, kind: e.kind && e.kind !== ContactKind.UNKNOWN ? e.kind : suggestEmailKind(v) };
+    return { value: v, kind: e.kind && e.kind !== ContactKind.UNKNOWN ? e.kind : suggestEmailKind(v), sourceUrl: e.sourceUrl ?? null };
   });
-  const phones = (args.contacts?.phones ?? []).map((p) => {
-    const v = normalizePhone(p, data.countryCode);
-    if (!v) throw new LeadError(`"${p}" is not a phone number we can read.`, "phone");
-    return v;
+  const phones = (args.contacts?.phones ?? []).map((raw) => {
+    const p = typeof raw === "string" ? { value: raw, sourceUrl: null } : raw;
+    const v = normalizePhone(p.value, data.countryCode);
+    if (!v) throw new LeadError(`"${p.value}" is not a phone number we can read.`, "phone");
+    return { value: v, sourceUrl: p.sourceUrl ?? null };
   });
-  assertFictional({ websiteDomain: data.websiteDomain, emails: emails.map((e) => e.value), phones });
+  await assertDataAllowed(tx, data.dataOrigin, {
+    websiteDomain: data.websiteDomain,
+    emails: emails.map((e) => e.value),
+    phones: phones.map((p) => p.value),
+  });
 
   const sourceUrl = args.source.sourceUrl ? normalizeUrl(args.source.sourceUrl) : null;
   if (args.source.sourceUrl && !sourceUrl) throw new LeadError("The source URL is not valid.", "sourceUrl");
-  if (sourceUrl) assertFictional({ websiteDomain: domainOf(sourceUrl) });
+  const allSourceInputs = [{ ...args.source, discoveredBusinessId: args.discoveredBusinessId ?? null }, ...(args.extraSources ?? [])];
+  for (const s of allSourceInputs) {
+    const u = s.sourceUrl ? normalizeUrl(s.sourceUrl) : null;
+    if (u) await assertDataAllowed(tx, data.dataOrigin, { websiteDomain: domainOf(u) });
+  }
 
   const discoveredAt = args.discoveredAt ?? new Date();
-  const business = await tx.business.create({ data: { ...data, discoveredAt, stage: PipelineStage.DISCOVERED } });
-  const source = await tx.businessSource.create({
-    data: {
-      businessId: business.id,
-      type: args.source.type,
-      sourceRef: args.source.sourceRef ?? null,
-      sourceUrl,
-      licence: args.source.licence ?? null,
-      note: args.source.note ?? null,
-      importRunId: args.source.importRunId ?? null,
-      discoveredAt,
-    },
+  const business = await tx.business.create({
+    data: { ...data, ...(args.extra ?? {}), discoveredAt, stage: PipelineStage.DISCOVERED },
   });
+  const sources: { id: string; sourceUrl: string | null }[] = [];
+  for (const s of allSourceInputs) {
+    sources.push(
+      await tx.businessSource.create({
+        data: {
+          businessId: business.id,
+          type: s.type,
+          sourceRef: s.sourceRef ?? null,
+          sourceUrl: s.sourceUrl ? normalizeUrl(s.sourceUrl) : null,
+          licence: s.licence ?? null,
+          note: s.note ?? null,
+          importRunId: s.importRunId ?? null,
+          discoveredBusinessId: s.discoveredBusinessId ?? null,
+          discoveredAt,
+        },
+      }),
+    );
+  }
+  const source = sources[0];
+  // Credit evidence to the source whose URL shares the evidence URL's host.
+  const sourceFor = (url: string | null) => {
+    const host = url ? domainOf(url) : null;
+    return (host && sources.find((s) => s.sourceUrl && domainOf(s.sourceUrl) === host)) || source;
+  };
 
   const evidence: Prisma.FieldEvidenceCreateManyInput[] = [];
-  for (const f of EVIDENCE_FIELDS) {
-    const value = fieldValue((data as Record<string, unknown>)[f]);
-    if (value) evidence.push({ businessId: business.id, sourceId: source.id, field: f, value, sourceUrl, capturedAt: discoveredAt });
+  if (args.evidence) {
+    for (const e of args.evidence) {
+      evidence.push({ businessId: business.id, sourceId: sourceFor(e.sourceUrl).id, field: e.field, value: e.value, sourceUrl: e.sourceUrl, capturedAt: e.capturedAt });
+    }
+  } else {
+    for (const f of EVIDENCE_FIELDS) {
+      const value = fieldValue((data as Record<string, unknown>)[f]);
+      if (value) evidence.push({ businessId: business.id, sourceId: source.id, field: f, value, sourceUrl, capturedAt: discoveredAt });
+    }
   }
   for (const e of emails) {
+    const where = e.sourceUrl ?? sourceUrl;
     await tx.contact.create({
-      data: { businessId: business.id, type: ContactType.EMAIL, kind: e.kind, value: e.value, normalizedValue: e.value, sourceUrl, foundAt: discoveredAt },
+      data: { businessId: business.id, type: ContactType.EMAIL, kind: e.kind, value: e.value, normalizedValue: e.value, sourceUrl: where, foundAt: discoveredAt },
     });
-    evidence.push({ businessId: business.id, sourceId: source.id, field: "email", value: e.value, sourceUrl, capturedAt: discoveredAt });
+    if (!args.evidence) evidence.push({ businessId: business.id, sourceId: source.id, field: "email", value: e.value, sourceUrl, capturedAt: discoveredAt });
   }
   for (const p of phones) {
+    const where = p.sourceUrl ?? sourceUrl;
     await tx.contact.create({
-      data: { businessId: business.id, type: ContactType.PHONE, kind: ContactKind.UNKNOWN, value: p, normalizedValue: p, sourceUrl, foundAt: discoveredAt },
+      data: { businessId: business.id, type: ContactType.PHONE, kind: ContactKind.UNKNOWN, value: p.value, normalizedValue: p.value, sourceUrl: where, foundAt: discoveredAt },
     });
-    evidence.push({ businessId: business.id, sourceId: source.id, field: "phone", value: p, sourceUrl, capturedAt: discoveredAt });
+    if (!args.evidence) evidence.push({ businessId: business.id, sourceId: source.id, field: "phone", value: p.value, sourceUrl, capturedAt: discoveredAt });
   }
   if (evidence.length) await tx.fieldEvidence.createMany({ data: evidence });
 
   await tx.stageChange.create({ data: { businessId: business.id, toStage: PipelineStage.DISCOVERED, actorId: args.actorId, createdAt: discoveredAt } });
   await logActivity(tx, {
     businessId: business.id,
-    type: args.source.type === SourceType.CSV_IMPORT ? ActivityType.IMPORTED : ActivityType.LEAD_CREATED,
-    summary: args.source.type === SourceType.CSV_IMPORT ? "Imported from CSV" : "Lead created",
+    type: args.source.type === SourceType.CSV_IMPORT || args.source.type === SourceType.OPENSTREETMAP ? ActivityType.IMPORTED : ActivityType.LEAD_CREATED,
+    summary:
+      args.source.type === SourceType.CSV_IMPORT
+        ? "Imported from CSV"
+        : args.source.type === SourceType.OPENSTREETMAP
+          ? "Imported from lead discovery (OpenStreetMap)"
+          : "Lead created",
     data: { source: args.source.type, sourceRef: args.source.sourceRef ?? null },
     actorId: args.actorId,
     at: discoveredAt,
@@ -285,7 +370,10 @@ export async function updateLead(db: Db, id: string, input: LeadInput, actorId: 
   return db.$transaction(async (tx) => {
     const before = await tx.business.findUniqueOrThrow({ where: { id } });
     const data = businessDataFromInput(input);
-    assertFictional({ websiteDomain: data.websiteDomain });
+    await assertDataAllowed(tx, data.dataOrigin, { websiteDomain: data.websiteDomain });
+    if (before.dataOrigin !== data.dataOrigin && before.dataOrigin === "REAL") {
+      throw new LeadError("A real record can't be relabelled as fictional or test data.");
+    }
 
     const changed: Record<string, { from: string | null; to: string | null }> = {};
     for (const [k, v] of Object.entries(data)) {
@@ -322,13 +410,13 @@ export async function addContact(db: Db, businessId: string, input: ContactInput
     const b = await tx.business.findUniqueOrThrow({ where: { id: businessId } });
     const normalized = normalizeContact(input.type, input.value, b.countryCode);
     if (!normalized) throw new LeadError("That value isn't valid for this contact type.", "value");
-    assertFictional({
+    await assertDataAllowed(tx, b.dataOrigin, {
       emails: input.type === ContactType.EMAIL ? [normalized] : [],
       phones: input.type === ContactType.PHONE ? [normalized] : [],
       websiteDomain: input.type === ContactType.WEB_FORM ? domainOf(normalized) : null,
     });
     const sourceUrl = input.sourceUrl ? normalizeUrl(input.sourceUrl) : null;
-    if (sourceUrl) assertFictional({ websiteDomain: domainOf(sourceUrl) });
+    if (sourceUrl) await assertDataAllowed(tx, b.dataOrigin, { websiteDomain: domainOf(sourceUrl) });
 
     const exists = await tx.contact.findUnique({
       where: { businessId_type_normalizedValue: { businessId, type: input.type, normalizedValue: normalized } },

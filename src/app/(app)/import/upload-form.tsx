@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Field, FormMessage, NativeSelect, SubmitButton, type ActionState } from "@/components/forms";
 import { uploadCsvAction } from "./actions";
 
-export function UploadForm() {
+export function UploadForm({ allowReal = false }: { allowReal?: boolean }) {
   const [state, action] = useActionState<ActionState, FormData>(uploadCsvAction, {});
   return (
     <form action={action} className="grid gap-4">
@@ -18,11 +18,12 @@ export function UploadForm() {
         <NativeSelect id="dataOrigin" name="dataOrigin" defaultValue={DataOrigin.FICTIONAL}>
           <option value={DataOrigin.FICTIONAL}>Fictional sample</option>
           <option value={DataOrigin.TEST}>Test records</option>
+          {allowReal ? <option value={DataOrigin.REAL}>Real businesses</option> : null}
         </NativeSelect>
       </Field>
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="confirmFictional" className="mt-0.5 size-4 accent-primary" />
-        <span>This file contains fictional or test data only, not real businesses or people.</span>
+        <span>{allowReal ? "I have checked this file and its data source; real data is allowed only after the legal review." : "This file contains fictional or test data only, not real businesses or people."}</span>
       </label>
       <div>
         <SubmitButton pendingText="Checking the file…">Preview import</SubmitButton>

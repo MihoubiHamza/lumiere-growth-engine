@@ -42,6 +42,11 @@ async function main() {
   run(tsx, ["scripts/seed.ts"]);
 
   if (!process.env.E2E_SKIP_BUILD) run(next, ["build"]);
+  const worker = spawn(process.execPath, [tsx, "src/worker/index.ts"], {
+    cwd: PROJECT_ROOT,
+    env: { ...env, LGE_ENRICH_RETRY_DELAY_SECONDS: "1" },
+    stdio: "inherit",
+  });
   const server = spawn(process.execPath, [next, "start", "-H", "127.0.0.1", "-p", String(APP_PORT)], { cwd: PROJECT_ROOT, env, stdio: "inherit" });
 
   let stopping = false;
@@ -49,6 +54,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     server.kill();
+    worker.kill();
     await pg.stop().catch(() => {});
     process.exit(0);
   };

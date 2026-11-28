@@ -1,8 +1,9 @@
-// Phase 1 boundary: "no real prospect personal-data imports".
-// Every website and email must use a domain reserved for examples
-// (RFC 2606 / RFC 6761) and every phone number must be in an Ofcom range
-// reserved for drama and fiction. Real contact details are rejected.
-import { SAFETY } from "@/lib/safety";
+// Fictional and test records must be visibly fictional: every website and
+// email uses a domain reserved for examples (RFC 2606 / RFC 6761) and every
+// phone number is in an Ofcom range reserved for drama and fiction.
+// This guard always applies to FICTIONAL and TEST records. REAL records are a
+// separate path, allowed only while the real-data gate is open
+// (src/lib/real-data-gate.ts).
 
 const RESERVED_DOMAINS = ["example.com", "example.org", "example.net"];
 const RESERVED_TLDS = [".example", ".test", ".invalid", ".localhost"];
@@ -27,14 +28,13 @@ export function isDramaPhoneNumber(e164: string): boolean {
 }
 
 export const FICTIONAL_HINT =
-  "Phase 1 accepts fictional contact details only: websites and emails on example.com / example.org / example.net or a .example/.test domain, and phone numbers from Ofcom's drama ranges (for example 07700 900123 or 020 7946 0123).";
+  "Fictional and test records accept fictional contact details only: websites and emails on example.com / example.org / example.net or a .example/.test domain, and phone numbers from Ofcom's drama ranges (for example 07700 900123 or 020 7946 0123).";
 
 export function fictionalProblems(input: {
   websiteDomain?: string | null;
   emails?: string[];
   phones?: string[];
 }): string[] {
-  if (SAFETY.realProspectDataAllowed) return [];
   const problems: string[] = [];
   if (input.websiteDomain && !isReservedDomain(input.websiteDomain)) {
     problems.push(`Website domain "${input.websiteDomain}" is not a reserved example domain.`);

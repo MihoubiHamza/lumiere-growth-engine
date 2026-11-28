@@ -123,12 +123,22 @@ enum WebsiteStatus {
   BROKEN
 }
 
-// Phase 1 deliberately has no value for real prospect data.
-// Adding one needs a schema migration, which is gated on legal review
-// (docs/compliance/algeria-law-18-07.md).
+// REAL records can only be created while the real-data gate is open
+// (src/lib/real-data-gate.ts): an .env key set by the owner after legal review
+// AND the Settings switch. FICTIONAL/TEST records must pass the fictional-data guard.
 enum DataOrigin {
   FICTIONAL
   TEST
+  REAL
+}
+
+// Outcome of a Companies House check. Only MATCHED_BY_WEBSITE_NUMBER copies
+// company details onto a lead, and even then legal status stays UNVERIFIED.
+enum CompaniesHouseMatch {
+  NOT_CHECKED
+  NO_RELIABLE_MATCH
+  POSSIBLE_MATCH
+  MATCHED_BY_WEBSITE_NUMBER
 }
 
 model Business {
@@ -140,10 +150,17 @@ model Business {
   category       BusinessCategory @default(HAIR_SALON)
   services       String[]
   bookingPlatform String?
+  bookingUrl     String?
+  contactPageUrl String?
+  socialLinks    String[]
   websiteUrl     String?
   websiteDomain  String?
   websiteStatus  WebsiteStatus    @default(UNKNOWN)
   independence   Independence     @default(UNKNOWN)
+
+  companyStatus       String?
+  companiesHouseMatch CompaniesHouseMatch @default(NOT_CHECKED)
+  companiesHouseNote  String?
 
   legalForm             LegalForm               @default(UNKNOWN)
   legalStatus           LegalStatusVerification @default(UNVERIFIED)
@@ -188,6 +205,7 @@ model Business {
 
   @@index([normalizedName])
   @@index([websiteDomain])
+  @@index([companyNumber])
   @@index([postcode])
   @@index([city])
   @@index([stage])
@@ -241,6 +259,9 @@ enum SourceType {
   SAMPLE
   CSV_IMPORT
   MANUAL
+  OPENSTREETMAP
+  WEBSITE
+  COMPANIES_HOUSE
 }
 
 model BusinessSource {
@@ -254,6 +275,7 @@ model BusinessSource {
   note         String?
   importRunId  String?
   importRun    ImportRun? @relation(fields: [importRunId], references: [id])
+  discoveredBusinessId String?
   discoveredAt DateTime   @default(now())
   createdAt    DateTime   @default(now())
 
@@ -279,6 +301,8 @@ model FieldEvidence {
 
 model Qualification {
   id                String   @id @default(cuid())
+  // One entry per scoring factor (name, points, max, evidence). Null for v1 scores.
+  factors           Json?
   businessId        String
   business          Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   scorerName        String
@@ -368,6 +392,7 @@ enum ActivityType {
   REMINDER_DUE
   LEAD_ARCHIVED
   LEAD_RESTORED
+  DISCOVERY_ATTACHED
 }
 
 model Activity {
@@ -459,4 +484,153 @@ model AuditLog {
 
   @@index([entityType, entityId])
   @@index([createdAt])
+}
+
+// ─────────────────────────── Settings ───────────────────────────
+
+model AppSetting {
+  key         String   @id
+  value       Json
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+}
+
+// ─────────────────────────── Discovery (Phase 2) ───────────────────────────
+
+enum DiscoverySource {
+  // Bundled fictional OSM data and fictional websites. Always available.
+  FIXTURE
+  // A Geofabrik .osm.pbf extract on this computer. Needs the real-data gate.
+  OSM_EXTRACT
+}
+
+enum DiscoveryAreaMode {
+  CITY_RADIUS
+  POSTCODE_PREFIX
+  CITY_TAG
+}
+
+enum DiscoveryJobStatus {
+  QUEUED
+  COLLECTING
+  ENRICHING
+  PAUSED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum EnrichmentStatus {
+  NOT_NEEDED
+  PENDING
+  RUNNING
+  DONE
+  PARTIAL
+  FAILED
+  BLOCKED_BY_ROBOTS
+  SKIPPED
+}
+
+enum CandidateReview {
+  PENDING
+  APPROVED
+  REJECTED
+  IMPORTED
+  ATTACHED
+}
+
+model DiscoveryJob {
+  id                   String             @id @default(cuid())
+  status               DiscoveryJobStatus @default(QUEUED)
+  source               DiscoverySource
+  dataOrigin           DataOrigin
+  countryCode          String             @db.Char(2)
+  area                 String
+  areaMode             DiscoveryAreaMode
+  radiusKm             Int?
+  categories           BusinessCategory[]
+  maxResults           Int
+  enrichWebsites       Boolean            @default(true)
+  enrichCompaniesHouse Boolean            @default(false)
+  extractFile          String?
+  // Same parameters while a job is still active = duplicate job.
+  dedupeKey            String
+  scanned              Int                @default(0)
+  error                String?
+  createdById          String
+  createdAt            DateTime           @default(now())
+  startedAt            DateTime?
+  finishedAt           DateTime?
+  pausedAt             DateTime?
+  cancelledAt          DateTime?
+  updatedAt            DateTime           @updatedAt
+
+  candidates DiscoveredBusiness[]
+
+  @@index([status])
+  @@index([dedupeKey])
+}
+
+// A business found by discovery, waiting for review. Nothing here is in the
+// CRM until the owner imports it.
+model DiscoveredBusiness {
+  id               String           @id @default(cuid())
+  jobId            String
+  job              DiscoveryJob     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  sourceRef        String
+  sourceUrl        String
+  licence          String
+  discoveredAt     DateTime         @default(now())
+  sourceLastEdited DateTime?
+  rawTags          Json
+
+  name            String
+  category        BusinessCategory
+  categoryReason  String
+  websiteUrl      String?
+  websiteDomain   String?
+  phone           String?
+  email           String?
+  emailKind       ContactKind      @default(UNKNOWN)
+  addressLine     String?
+  city            String?
+  postcode        String?
+  countryCode     String           @db.Char(2)
+  lat             Float?
+  lon             Float?
+  services        String[]
+  bookingPlatform String?
+  bookingUrl      String?
+  contactPageUrl  String?
+  socialLinks     String[]
+  companyNumberOnSite String?
+  legalNameOnSite String?
+
+  // Provenance: { field: [{ value, sourceUrl, capturedAt, method }] }
+  fields Json
+
+  enrichmentStatus EnrichmentStatus @default(NOT_NEEDED)
+  enrichmentError  String?
+  enrichmentAttempts Int            @default(0)
+  enrichedAt       DateTime?
+  pagesFetched     Int              @default(0)
+
+  chMatch CompaniesHouseMatch @default(NOT_CHECKED)
+  chData  Json?
+
+  duplicates    Json
+  score         Int?
+  scoreFactors  Json?
+  reviewReasons String[]
+
+  review             CandidateReview @default(PENDING)
+  reviewedAt         DateTime?
+  importedBusinessId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([jobId, sourceRef])
+  @@index([jobId, review])
+  @@index([jobId, enrichmentStatus])
 }
