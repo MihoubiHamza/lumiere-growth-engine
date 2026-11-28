@@ -2,7 +2,7 @@
 // them on needs a code change, a review and a CHANGELOG entry, not a setting.
 // See docs/decisions/0001-phase-0-corrections.md.
 export const SAFETY = {
-  /** No email provider is connected. Nothing can be sent. */
+  /** No live email provider is connected. Phase 3 outreach uses FakeEmailProvider only (simulated). */
   outreachEnabled: false,
   /** Lead scoring is deterministic and local; no external AI API is called. */
   externalAiCalls: false,

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BellIcon,
+  BanIcon,
+  ClipboardCheckIcon,
   CopyIcon,
   CreditCardIcon,
   DatabaseIcon,
@@ -29,7 +31,9 @@ const ITEMS: Item[] = [
   { href: "/duplicates", label: "Duplicates", icon: CopyIcon },
   { href: "/pipeline", label: "Sales Pipeline", icon: KanbanSquareIcon },
   { href: "/reminders", label: "Reminders", icon: BellIcon },
-  { href: "/campaigns", label: "Campaigns", icon: MegaphoneIcon, phase: 3 },
+  { href: "/campaigns", label: "Campaigns", icon: MegaphoneIcon },
+  { href: "/outreach/queue", label: "Approval queue", icon: ClipboardCheckIcon },
+  { href: "/suppressions", label: "Suppression list", icon: BanIcon },
   { href: "/inbox", label: "Inbox", icon: InboxIcon, phase: 4 },
   { href: "/calls", label: "Calls", icon: PhoneIcon, phase: 4 },
   { href: "/payments", label: "Payments", icon: CreditCardIcon, phase: 5 },

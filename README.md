@@ -1,7 +1,7 @@
 # Lumière Growth Engine
 
 A local sales CRM and lead-discovery tool for Lumière (AI receptionists for salons).
-**Phase 1 (CRM) is done. Phase 2 (lead discovery) is built and tested on fictional data; real data is locked until the legal review.**
+**Phase 1 (CRM) and Phase 2 (lead discovery) are done. Phase 3 (outreach engine) is built in demo mode: fictional data and a fake email provider, so nothing is ever sent. Real data is locked until the legal review.**
 
 It is completely separate from the Lumière receptionist repository and from n8n. It runs on this computer only.
 
@@ -44,9 +44,23 @@ It is completely separate from the Lumière receptionist repository and from n8n
   Every factor is shown. **Legal status is not part of the score**: commercial fit and legal eligibility are separate.
 - Jobs run in the **background worker** (pg-boss), so they survive restarts. They retry with growing delays, block duplicate jobs, and read at most 2 websites at a time.
 
+### Outreach engine (Phase 3, demo mode)
+- **Campaigns:** create, edit, duplicate, archive; statuses draft, ready for review, active (demo), paused, archived. Nobody is enrolled automatically.
+- **Audience:** CRM filters plus hand selection. Each lead shows eligible / needs review / blocked, with reasons. A lead can't be enrolled twice.
+- **Sequence editor:** steps with subject, body, order and delay. Variables (business name, verified first name, working website, city, services, booking platform, sender) with fallbacks and sections. A per-recipient preview shows where each value came from.
+- **No invented facts:** missing data uses a fallback or blocks the message. Claims like "I visited your website" or compliments raise a warning.
+- **Eligibility, separate from the score:** country policy (per recipient type; Unknown can never be Allow), legal form, email provenance, condition-specific human reviews, suppression and record state. Default: blocked. See `docs/compliance/outreach-eligibility.md`.
+- **Approval queue:** every message is reviewed, edited, approved (with an accuracy confirmation) or rejected. Factual claims we can't back up block approval. Content, recipient, sender and eligibility are checked again at approval and at send.
+- **Safeguards:** global suppression list (email, domain and subdomains, business; history protected by the database), global kill switch (engaged by default), campaign pause, per-recipient exclusion, one address per campaign, a server-built footer (sender identity and signed unsubscribe link) the text can't change, one atomic send per message, append-only outreach events.
+- **Simulated tracking:** "Send (simulated)" uses the fake provider. You can simulate delivered, replied, bounced, unsubscribed and complained events. A bounce, unsubscribe or complaint stops every campaign writing to that address. A reply puts the address and the business on hold everywhere until you lift it. No open tracking, no pixels.
+- **Provider research:** `docs/providers/email-providers.md`. No provider reviewed allows unsolicited email, so none is connected.
+
+> This system is an operational safeguard, not a claim of legal compliance.
+
 ## Safety boundaries
 
-- **No email, no outreach, no AI calls, no payments, no hosting.** These are constants in [`src/lib/safety.ts`](src/lib/safety.ts).
+- **No real email, no automated outreach, no AI calls, no payments, no hosting.** These are constants in [`src/lib/safety.ts`](src/lib/safety.ts). Outreach uses `FakeEmailProvider` only; sending is manual and simulated.
+- **Outreach kill switch** (Settings → Outreach) is engaged by default. Real (`REAL`) records are always blocked from outreach.
 - **Real-data discovery is OFF** and needs two keys:
   1. `LGE_REAL_DATA_GATE=legal-review-complete` in `.env` (only after the legal review);
   2. the **Settings → Real-data discovery** switch, turned on with a typed sentence.
@@ -100,6 +114,16 @@ Open http://127.0.0.1:3000. After a scoring change (Phase 2 introduced scoring v
 5. Approve one, press **Import approved**, and open the new lead: it has OSM, website and Companies House sources, and legal status is still "not verified".
 6. "Velvet & Vine Hair Studio" is already in your CRM, so it shows **Attach to this lead**.
 
+## Trying outreach (simulated)
+
+1. **Settings → Outreach:** save a sender identity. Set the GB demo policy (for example, allow companies with a generic address), write review notes, tick "reviewed" and save.
+2. **Campaigns:** create a campaign with the sample 3-step sequence.
+3. **Choose recipients:** filter, tick a lead (try Mersey Mane) and enrol it. Under **Recipients**, record a legal-basis review if one is needed.
+4. **Messages:** press **Draft step 1**, open the draft, read it, tick the confirmation and approve.
+5. Release the kill switch in Settings, then **Mark ready for review** and **Activate (demo)** on the campaign.
+6. Press **Send (simulated)** on the message. Step 2 is drafted for 4 days later and waits in the **Approval queue**.
+7. Press **Simulate replied**: the sequence stops and the follow-up is cancelled. The unsubscribe link in the footer opens a local confirmation page.
+
 ## Tests
 
 ```powershell
@@ -107,9 +131,9 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **136 unit + 42 integration tests (178)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
-- `npm run test:e2e`: **14 browser tests** against a production build with its own database, the sample data and a running worker.
-- No test touches an external website or API: discovery tests use fictional fixtures and a local test server.
+- `npm test`: **188 unit + 91 integration tests (279)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm run test:e2e`: **21 browser tests** against a production build with its own database, the sample data and a running worker.
+- No test touches an external website or API: discovery tests use fictional fixtures and a local test server, and outreach tests use the fake provider.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.
 
 ## Project layout
@@ -119,6 +143,7 @@ npm run test:e2e
 | `prisma/` | Schema and migrations (the first adds the audit-log trigger) |
 | `src/lib/leads/` | Lead service (all writes), normalisation, duplicates, scoring, services vocabulary, fictional-data guard, queries |
 | `src/lib/discovery/` | OSM tags/parsing/area/sources, website fetcher and extractor, Companies House, analysis, pipeline, review/import, worker handlers, fictional fixtures |
+| `src/lib/outreach/` | Campaigns, sequences, personalisation, eligibility, policies, suppression, messages/approval, fake provider, kill switch |
 | `src/lib/real-data-gate.ts` | The two-key real-data gate |
 | `src/lib/queue.ts`, `src/worker/` | pg-boss queues and the background worker |
 | `src/lib/auth/`, `src/lib/csv/` | Auth; CSV import/export |
@@ -141,7 +166,16 @@ npm run test:e2e
   - The private-address check runs before the request, so DNS rebinding is not fully prevented.
   - Reading a whole-country extract takes minutes; use regional extracts.
 - The fictional-data guard can't tell whether a business *name* is real; it checks domains and phone numbers.
-- Outreach metrics and revenue arrive with Phases 3–5.
+- Outreach (Phase 3):
+  - Sending is simulated only. No provider is connected, and none reviewed allows unsolicited email.
+  - Only a GB policy can be edited in Settings. Other countries have no policy, so they're blocked.
+  - The unsubscribe page is local (127.0.0.1) and needs a click; there's no public RFC 8058 one-click endpoint.
+  - Simulated events come from buttons, not from a provider webhook. There's no reply inbox (Phase 4).
+  - Scheduling is shown ("due …") but nothing sends at that time: every send is a manual click.
+  - Domain blocks use a short built-in public-suffix list, not the full Public Suffix List.
+  - A message idempotency key exists for a future provider. Exactly-once delivery depends on that provider's own guarantee.
+  - Templates are plain text only.
+- Revenue and payments arrive with Phases 4–5.
 - No automated backups yet. Data lives in `.data/pg-dev` (git-ignored).
 - `npm audit` reports a ReDoS advisory in a dependency of Prisma's CLI (`effect`). It affects the dev-time schema tool, not the app; the suggested "fix" downgrades Prisma. Not changed.
 

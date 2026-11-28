@@ -5,7 +5,10 @@ Next.js 16 has breaking changes: read `AGENTS.md` and `node_modules/next/dist/do
 
 ## Boundaries (do not weaken without the user's explicit approval)
 
-- No real emails, no email provider, no automated outreach.
+- No real emails, no live email provider, no automated outreach. Outreach uses `FakeEmailProvider` only; every send is a manual click on an approved message, and the worker never sends.
+- Outreach safeguards stay default-closed: the kill switch is engaged when no setting exists; a missing or unreviewed policy blocks; REAL records are blocked; a LIVE policy can't be marked reviewed; suppression beats eligibility. Eligibility never reads the score.
+- No open-tracking pixels or HTML email. The `OutreachEvent` append-only trigger and the `SuppressionEntry` guard trigger stay.
+- Every send goes through `assertProviderAllowed()` and the atomic APPROVED → SENDING claim in `sendMessageSimulated()`. The footer is built by the server (`composeText`), never stored in the editable body. Reviews answer one condition each; Unknown legal form is never Allow.
 - No external AI API calls. Scoring is `DeterministicScorer` (`src/lib/leads/scoring.ts`).
 - Real prospect data only through the two-key real-data gate (`src/lib/real-data-gate.ts`): the `.env` key plus the Settings switch. Both are off until the legal review. FICTIONAL/TEST records always pass `src/lib/leads/fictional-guard.ts`.
 - Fictional fixtures (`src/lib/discovery/fixtures/`) use only `.example` hosts and Ofcom drama numbers, including their source URLs.

@@ -22,6 +22,7 @@ export function SubmitButton({
   className,
   name,
   value,
+  disabled,
 }: {
   children: React.ReactNode;
   pendingText?: string;
@@ -30,10 +31,11 @@ export function SubmitButton({
   className?: string;
   name?: string;
   value?: string;
+  disabled?: boolean;
 }) {
   const { pending } = useFormStatus();
   return (
-    <Button type="submit" disabled={pending} variant={variant} size={size} className={className} name={name} value={value}>
+    <Button type="submit" disabled={pending || disabled} variant={variant} size={size} className={className} name={name} value={value}>
       {pending ? (pendingText ?? "Saving…") : children}
     </Button>
   );

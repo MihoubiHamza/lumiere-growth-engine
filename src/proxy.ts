@@ -2,7 +2,8 @@
 // Real session validation happens in every page and server action (requireUser).
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/login"];
+// /unsubscribe is public on purpose: a recipient has no account. The token is HMAC-signed.
+const PUBLIC_PATHS = ["/login", "/unsubscribe"];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

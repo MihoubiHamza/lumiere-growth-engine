@@ -1,5 +1,125 @@
 # Changelog
 
+## 2026-11-28 — Phase 3 hardening (acceptance audit fixes; nothing is sent)
+
+**What** (the 12 audit issues)
+1. **Concurrent sends.**
+   - A send first claims the message atomically (APPROVED → SENDING); of simultaneous requests exactly one wins.
+   - Every check runs again under the claim. A failed check releases it.
+   - A provider error marks the message FAILED with the reason. An interrupted claim (over 5 minutes) becomes FAILED "outcome unknown", never back to APPROVED.
+   - A failed message must go back to drafts and be approved again.
+   - Each message has a stable idempotency key for a future provider. This is not a promise of exactly-once delivery.
+2. **One address per campaign.**
+   - Enrolments store the recipient address, trimmed and lower-case. A unique index on (campaign, address) refuses a second lead with the same address.
+   - The send also refuses if another recipient of the campaign with that address was already messaged.
+   - The migration excludes existing duplicates safely: the earliest keeps the address; the later ones are excluded and their unsent messages cancelled, with events.
+3. **Replies are a global hold.**
+   - A reply adds a REPLIED hold on the address and the business.
+   - It stops every active campaign writing to either, and cancels their pending messages.
+   - It is not an unsubscribe. Only the owner can lift it, with a reason (audited).
+4. **Footer integrity.**
+   - The editable body no longer contains the footer. The server builds it from Settings and a signed token at preview and send.
+   - A footer, `--` signature line or unsubscribe/opt-out link typed into the body blocks approval.
+   - Approval stores the sender-identity fingerprint and the recipient. A change withdraws the approval: through Settings, or at send if changed behind the app's back.
+   - Drafts made before this change are flagged as legacy and must be refreshed or edited.
+5. **Legal-basis review input.**
+   - The server resolves the contact, the lead and the current policy.
+   - It refuses a contact of another lead, a non-email contact, an unreviewed policy, and a stale or forged policy version.
+6. **Condition-specific reviews.**
+   - Each review answers one check: recipient type, provenance or legal basis.
+   - It can't clear another check. Lost/won stage, archived/merged and unverified legal form can't be cleared by any review.
+7. **Unknown legal form.** The policy schema only allows Review or Block for it, and the editor no longer offers Allow. An Allow stored by hand is still treated as Review.
+8. **Unsupported claims block approval.**
+   - Blocked: visited/read the website, tested the booking system, reviews or ratings, "I noticed"/"we checked that", our research, a previous conversation, guarantees, invented figures about their business.
+   - Harmless wording (compliments, urgency, "!!", all-caps subjects) only warns.
+   - Content is re-checked at approval and at send; stored warnings aren't trusted on their own.
+9. **Safety flag enforced.** `assertProviderAllowed()` runs first in the send path. Any non-simulated provider is refused while `SAFETY.outreachEnabled` is false.
+10. **Stale recipient address.**
+    - Approval and send compare the stored recipient with the contact's current address. On a change, the approval is withdrawn and nothing is sent.
+    - "Refresh drafts" updates the recipient (the one-address rule still applies). A removed contact blocks.
+11. **Unsubscribe when already suppressed.** The global stop always runs, so no active enrolment or pending message is left. A repeat click records nothing new.
+12. **Integrity gaps.**
+    - Domain blocks cover subdomains by whole labels, never public suffixes (`co.uk`, `example`). Shared mailbox domains (gmail.com…) can't be domain-blocked.
+    - Archiving records a CANCELLED event per message and a STOPPED event per recipient.
+    - New foreign keys: outreach rows → Business (RESTRICT), → Contact (SET NULL), reviews → policy (RESTRICT), events → enrolment (RESTRICT).
+    - A trigger blocks deleting suppression rows and changing them, except a single lift of a MANUAL or REPLIED entry with who, when and why.
+- Unsubscribe tokens must be exactly `<id>.<32-char signature>` in canonical base64url (no padding, no extra segments).
+
+**Migration** `20261128230000_phase3_hardening`
+- Additive. Its enum and column steps are re-runnable.
+- First apply failed partway: a `ON COMMIT DROP` temporary table vanished between statements. Only the new enum values and empty columns had been added, and the dev database held no outreach rows. The migration was rewritten with CTEs and `IF NOT EXISTS`, marked rolled back and re-applied.
+- Proved on a scratch database (now dropped) with fictional duplicates and dangling contact links. The schema has no drift from the database.
+
+**Tests**
+- 188 unit + 91 integration (279), up from 230. 24 new unit tests (content tiers, tokens, condition-specific reviews, Unknown under every policy, safety gate, domain matching) and 25 new integration tests (`outreach-hardening.test.ts`, real database and triggers).
+- Mutation checks: disabling the claim, the safety gate, the business-level reply stop, the recipient check or the send-time content check each made the matching test fail.
+- 21 browser tests (the outreach spec now also checks the server-built footer, footer substitution and per-condition reviews).
+
+**Not done (on purpose)**
+- No live provider, no real emails, no real data (gate closed), no AI.
+- The public-suffix list is a short built-in list, not the full Public Suffix List.
+- TRUNCATE is not blocked by the new trigger (same as AuditLog).
+- Nothing committed or pushed.
+
+## 2026-11-28 — Phase 3: outreach engine (demo mode; nothing is sent)
+
+**What**
+- **Campaigns:** create, edit, duplicate (copies steps and filter, not recipients), archive; statuses draft, ready for review, active (demo), paused, archived. No auto-enrolment.
+- **Audience:** CRM filters (saved on the campaign) plus hand selection. Live eligible / review / blocked counts and reasons. Double enrolment is impossible (unique key + check).
+- **Sequence editor:** steps with name, subject, body, delay (0–90 days) and order. Logic-less templates (`{{var}}`, `{{var|fallback}}`, sections). Sample 3-step sequence. Per-recipient preview with the CRM field and source URL of every value.
+- **Personalisation rules:**
+  - a first name only for a verified named contact;
+  - the website only when it works;
+  - missing values fall back or block;
+  - unverifiable claims (visited website, tested booking, compliments, reviews, "I noticed"…) are flagged.
+- **Eligibility, separate from the score** (`src/lib/outreach/eligibility.ts`):
+  - checks suppression, record state, data origin, country policy, email, recipient type, legal form, provenance and a per-contact legal-basis review;
+  - worst result wins, and the default is blocked;
+  - a recorded review clears review items only;
+  - policy versions invalidate older reviews;
+  - REAL records are always blocked, and a LIVE policy can't be marked reviewed.
+- **Settings → Outreach:**
+  - global kill switch (engaged by default, audited);
+  - sender identity (required before approval);
+  - GB demo policy editor with review notes.
+- **Suppression list:** email, domain or business; reasons unsubscribed, do-not-contact, bounced, complaint, manual, previously suppressed. Global, beats eligibility, only manual blocks can be lifted.
+- **Approval queue** and message page:
+  - edit, approve (with an accuracy confirmation), reject with a reason;
+  - eligibility re-checked at approval and at send;
+  - sources, checks and warnings shown.
+- **Fake provider and simulated tracking:**
+  - `EmailProvider` interface, `FakeEmailProvider` (refuses REAL records and HTML);
+  - manual "Send (simulated)", List-Unsubscribe headers;
+  - simulated delivered / replied / bounced / unsubscribed / complained events. Stop events end the sequence and cancel pending messages. Bounces, unsubscribes and complaints are suppressed;
+  - follow-ups are drafted after a send but need approval;
+  - no open tracking.
+- **Unsubscribe:** HMAC-signed link in every footer. A local public page `/unsubscribe/[token]` needs a click to confirm (link scanners change nothing) and is idempotent.
+- **Audit:** append-only `OutreachEvent` table (DB trigger) plus `AuditLog` entries for every owner action.
+- **Nav:** Campaigns, Approval queue (with a count of drafts) and Suppression list.
+- **Docs:**
+  - `docs/providers/email-providers.md` (SendGrid, Mailgun, Postmark, Google Workspace, Microsoft, plus the earlier Resend/Brevo/SES findings): no provider recommended;
+  - `docs/compliance/outreach-eligibility.md` (PECR vs UK GDPR, unresolved Algerian and UK questions);
+  - decision 0004.
+
+**Why**
+- Phase 3 as requested. The engine can be built and demonstrated without contacting anyone. No reviewed provider allows unsolicited email, and the legal reviews are open, so live sending stays out.
+
+**Found while testing**
+- The e2e run showed that confirmation messages vanished when a form was replaced on success (legal-basis review). The recipient card now shows the recorded review permanently.
+- Token check hardened: a non-ASCII signature could make `timingSafeEqual` throw; lengths are now compared as bytes.
+
+**Tests**
+- 164 unit + 66 integration (230), up from 178. Includes 28 new unit and 24 new integration tests for outreach.
+- 21 browser tests, up from 14, including the full simulated outreach flow and the public unsubscribe page.
+- Typecheck, lint and production build clean.
+
+**Not done (on purpose)**
+- No live email provider, no credentials, no accounts, no real emails, no automated sending (the worker never sends).
+- No AI copywriting or AI spend.
+- No real data: the real-data gate is still closed.
+- Only a GB policy is editable. No public unsubscribe endpoint (RFC 8058) and no reply inbox (Phase 4).
+- Nothing committed or pushed.
+
 ## 2026-11-28 — Phase 2: lead discovery (fictional data; real data locked)
 
 **What**

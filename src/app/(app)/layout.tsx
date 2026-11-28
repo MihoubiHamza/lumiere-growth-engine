@@ -1,5 +1,5 @@
 import { LogOutIcon, ShieldCheckIcon } from "lucide-react";
-import { DuplicateStatus, ReminderStatus } from "@/generated/prisma/enums";
+import { DuplicateStatus, MessageStatus, ReminderStatus } from "@/generated/prisma/enums";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth/server";
 import { Nav } from "@/components/app-shell/nav";
@@ -10,11 +10,12 @@ import { logoutAction } from "@/app/login/actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
-  const [dupes, due] = await Promise.all([
+  const [dupes, due, toReview] = await Promise.all([
     prisma.duplicateCandidate.count({ where: { status: DuplicateStatus.PENDING } }),
     prisma.reminder.count({ where: { status: ReminderStatus.OPEN, dueAt: { lte: new Date() } } }),
+    prisma.outreachMessage.count({ where: { status: MessageStatus.DRAFT, campaign: { status: { not: "ARCHIVED" } } } }),
   ]);
-  const badges = { "/duplicates": dupes, "/reminders": due };
+  const badges = { "/duplicates": dupes, "/reminders": due, "/outreach/queue": toReview };
 
   return (
     <div className="flex min-h-screen">
@@ -26,9 +27,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         <Nav badges={badges} />
         <div className="mt-auto rounded-md border border-dashed p-2.5 text-xs text-muted-foreground">
           <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
-            <ShieldCheckIcon className="size-3.5" /> Phase 1 · local only
+            <ShieldCheckIcon className="size-3.5" /> Phase 3 · local only
           </div>
-          Fictional data only. No emails, AI calls or payments.
+          Fictional data only. Outreach is simulated: no real emails, AI calls or payments.
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">

@@ -14,11 +14,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { beginTotpAction } from "./actions";
 import { ConfirmTotpForm, DisableTotpForm } from "./totp-forms";
 import { RealDataForm } from "./real-data-form";
+import { OutreachSettings } from "./outreach-settings";
 
 export const metadata: Metadata = { title: "Settings" };
 
 const SAFETY_ROWS: { label: string; on: boolean; detail: string }[] = [
-  { label: "Email sending", on: SAFETY.outreachEnabled, detail: "No email provider is connected. Nothing can be sent." },
+  { label: "Real email sending", on: SAFETY.outreachEnabled, detail: "No live email provider is connected. Outreach uses a fake provider: sends are simulated and nothing leaves this computer." },
   { label: "External AI calls", on: SAFETY.externalAiCalls, detail: "Scoring is a local, rule-based placeholder." },
   { label: "Payments", on: SAFETY.paymentsEnabled, detail: "No payment provider is connected." },
 ];
@@ -122,6 +123,8 @@ export default async function SettingsPage() {
           <RealDataForm settingOn={gate.settingOn} envKeySet={gate.envKeySet} sentence={REAL_DATA_CONFIRMATION} />
         </CardContent>
       </Card>
+
+      <OutreachSettings />
 
       <Card>
         <CardHeader>

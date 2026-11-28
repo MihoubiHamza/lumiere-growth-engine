@@ -198,6 +198,11 @@ model Business {
   qualifications Qualification[]
   notes          Note[]
   activities     Activity[]
+  outreachEnrollments CampaignEnrollment[]
+  outreachMessages    OutreachMessage[]
+  outreachEvents      OutreachEvent[]
+  outreachReviews     ContactEligibilityReview[]
+  suppressions        SuppressionEntry[]
   reminders      Reminder[]
   stageChanges   StageChange[]
   duplicatesA    DuplicateCandidate[] @relation("DuplicateA")
@@ -250,6 +255,10 @@ model Contact {
   foundAt         DateTime            @default(now())
   verification    ContactVerification @default(UNVERIFIED)
   createdAt       DateTime            @default(now())
+
+  outreachEnrollments CampaignEnrollment[]
+  outreachMessages    OutreachMessage[]
+  outreachReviews     ContactEligibilityReview[]
 
   @@unique([businessId, type, normalizedValue])
   @@index([normalizedValue])
@@ -393,6 +402,10 @@ enum ActivityType {
   LEAD_ARCHIVED
   LEAD_RESTORED
   DISCOVERY_ATTACHED
+  OUTREACH_ENROLLED
+  OUTREACH_SENT
+  OUTREACH_REPLY
+  OUTREACH_STOPPED
 }
 
 model Activity {
@@ -633,4 +646,304 @@ model DiscoveredBusiness {
   @@unique([jobId, sourceRef])
   @@index([jobId, review])
   @@index([jobId, enrichmentStatus])
+}
+
+// ─────────────────────────── Outreach (Phase 3) ───────────────────────────
+// Phase 3 runs in fictional/demo mode only: no live email provider exists,
+// sending is manual and simulated, and every simulated event is labelled.
+
+// Which records a policy covers. DEMO = FICTIONAL/TEST records; LIVE = REAL.
+enum PolicyScope {
+  DEMO
+  LIVE
+}
+
+enum PolicyStatus {
+  NOT_REVIEWED
+  REVIEWED
+}
+
+// Per country and scope. Rules are data, not code: nothing is assumed until
+// the owner reviews and configures a policy. Missing or NOT_REVIEWED = no outreach.
+model OutreachPolicy {
+  id           String       @id @default(cuid())
+  countryCode  String       @db.Char(2)
+  scope        PolicyScope
+  status       PolicyStatus @default(NOT_REVIEWED)
+  // { recipientTypes: { CORPORATE_GENERIC: "ALLOW"|"REVIEW"|"BLOCK", ... },
+  //   requireVerifiedLegalStatus, requireContactProvenance, requireLegalBasis }
+  rules        Json
+  notes        String?
+  version      Int          @default(1)
+  reviewedById String?
+  reviewedAt   DateTime?
+  updatedAt    DateTime     @updatedAt
+  createdAt    DateTime     @default(now())
+
+  reviews ContactEligibilityReview[]
+
+  @@unique([countryCode, scope])
+}
+
+enum SuppressionKind {
+  EMAIL
+  DOMAIN
+  BUSINESS
+}
+
+enum SuppressionReason {
+  // A reply puts the address and the business on hold everywhere until the owner lifts it.
+  REPLIED
+  UNSUBSCRIBED
+  DO_NOT_CONTACT
+  BOUNCED
+  COMPLAINT
+  MANUAL
+  PREVIOUSLY_SUPPRESSED
+}
+
+// Global suppression list. Suppression always wins over campaign eligibility.
+// Only MANUAL entries can be lifted (with a reason); nothing is ever deleted.
+model SuppressionEntry {
+  id          String            @id @default(cuid())
+  kind        SuppressionKind
+  // Normalised email, domain, or Business id (for BUSINESS).
+  value       String
+  reason      SuppressionReason
+  note        String?
+  source      String
+  businessId  String?
+  business    Business?         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  createdById String?
+  createdAt   DateTime          @default(now())
+  liftedAt    DateTime?
+  liftedById  String?
+  liftReason  String?
+
+  @@index([kind, value])
+  @@index([businessId])
+}
+
+enum CampaignStatus {
+  DRAFT
+  READY_FOR_REVIEW
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+model Campaign {
+  id               String         @id @default(cuid())
+  name             String
+  description      String?
+  status           CampaignStatus @default(DRAFT)
+  countryCode      String         @default("GB") @db.Char(2)
+  // The CRM filters used to build the audience (same shape as the lead list filters).
+  audienceFilter   Json?
+  duplicatedFromId String?
+  createdById      String
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  archivedAt       DateTime?
+
+  steps       SequenceStep[]
+  enrollments CampaignEnrollment[]
+  messages    OutreachMessage[]
+  events      OutreachEvent[]
+
+  @@index([status])
+}
+
+model SequenceStep {
+  id         String   @id @default(cuid())
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  position   Int
+  name       String
+  // Days after the previous step was sent (0 for the first step).
+  delayDays  Int      @default(0)
+  subject    String
+  body       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  messages OutreachMessage[]
+
+  @@index([campaignId, position])
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  EXCLUDED
+  STOPPED
+  COMPLETED
+}
+
+enum EligibilityDecision {
+  ELIGIBLE
+  REVIEW_REQUIRED
+  BLOCKED
+}
+
+model CampaignEnrollment {
+  id                String              @id @default(cuid())
+  campaignId        String
+  campaign          Campaign            @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  businessId        String
+  business          Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  contactId         String?
+  contact           Contact?            @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  // The recipient address (lower-case) at enrolment: one address per campaign.
+  emailNormalized   String?
+  status            EnrollmentStatus    @default(ACTIVE)
+  stopReason        String?
+  excludedReason    String?
+  // Eligibility as assessed at enrolment (re-assessed before approval and sending).
+  eligibility       EligibilityDecision
+  eligibilityDetail Json
+  enrolledById      String
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  messages OutreachMessage[]
+  events   OutreachEvent[]
+
+  // A lead can be enrolled in a campaign only once.
+  @@unique([campaignId, businessId])
+  // Two leads that share an address can't both be messaged in one campaign.
+  @@unique([campaignId, emailNormalized])
+  @@index([businessId])
+  @@index([emailNormalized])
+}
+
+// A recorded human review for a contact under a policy version. Only clears
+// REVIEW_REQUIRED results; it can never override a BLOCK or a suppression.
+model ContactEligibilityReview {
+  id            String              @id @default(cuid())
+  contactId     String?
+  contact       Contact?            @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  businessId    String
+  business      Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  policyId      String
+  policy        OutreachPolicy      @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  policyVersion Int
+  // The one eligibility check this review answers: legal_basis, recipient_type or provenance.
+  condition     String              @default("legal_basis")
+  decision      EligibilityDecision
+  legalBasis    String
+  notes         String?
+  reviewedById  String
+  createdAt     DateTime            @default(now())
+
+  @@index([contactId, policyId])
+}
+
+enum MessageStatus {
+  DRAFT
+  APPROVED
+  // Claimed by one send request; the provider is being called.
+  SENDING
+  REJECTED
+  SENT
+  CANCELLED
+  FAILED
+}
+
+model OutreachMessage {
+  id                  String             @id @default(cuid())
+  campaignId          String
+  campaign            Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  enrollmentId        String
+  enrollment          CampaignEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  stepId              String
+  step                SequenceStep       @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  businessId          String
+  business            Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  contactId           String?
+  contact             Contact?           @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  toEmail             String
+  subject             String
+  body                String
+  // [{ variable, value, field, sourceUrl, capturedAt, fallbackUsed }]
+  personalization     Json
+  // [{ code, severity: "block"|"warn"|"info", message }]
+  warnings            Json
+  editedManually      Boolean            @default(false)
+  status              MessageStatus      @default(DRAFT)
+  scheduledFor        DateTime?
+  approvedById        String?
+  approvedAt          DateTime?
+  approvalEligibility Json?
+  // Sender identity and recipient the approval was given for: a change revokes it.
+  approvedSenderHash  String?
+  approvedToEmail     String?
+  // Created before the footer was kept separate from the body: must be refreshed or re-drafted.
+  legacyFooter        Boolean            @default(false)
+  // Send claim: one request at a time; a stuck claim is released as FAILED (outcome unknown).
+  sendingStartedAt    DateTime?
+  sendAttempts        Int                @default(0)
+  lastSendError       String?
+  // Passed to a provider as an idempotency key (stable per message).
+  idempotencyKey      String?            @unique
+  rejectedById        String?
+  rejectedAt          DateTime?
+  rejectReason        String?
+  sentAt              DateTime?
+  provider            String?
+  providerMessageId   String?
+  simulated           Boolean            @default(true)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  events OutreachEvent[]
+
+  // One message per recipient per step.
+  @@unique([enrollmentId, stepId])
+  @@index([status])
+  @@index([campaignId, status])
+}
+
+enum OutreachEventType {
+  ENROLLED
+  EXCLUDED
+  DRAFTED
+  EDITED
+  APPROVED
+  REJECTED
+  SENT
+  DELIVERED
+  BOUNCED
+  REPLIED
+  UNSUBSCRIBED
+  COMPLAINED
+  FAILED
+  CANCELLED
+  STOPPED
+  CAMPAIGN_STATUS
+  APPROVAL_REVOKED
+}
+
+// Append-only outreach history (a database trigger rejects UPDATE/DELETE).
+// simulated = true for every event in Phase 3: nothing was really sent or received.
+model OutreachEvent {
+  id           String              @id @default(cuid())
+  type         OutreachEventType
+  campaignId   String?
+  campaign     Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  messageId    String?
+  message      OutreachMessage?    @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  enrollmentId String?
+  enrollment   CampaignEnrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  businessId   String?
+  business     Business?           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  simulated    Boolean             @default(true)
+  provider     String?
+  summary      String
+  data         Json?
+  actorId      String?
+  occurredAt   DateTime            @default(now())
+
+  @@index([campaignId, occurredAt])
+  @@index([messageId])
+  @@index([businessId])
 }

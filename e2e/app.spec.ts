@@ -153,7 +153,7 @@ test("settings shows safety boundaries and the append-only audit log", async ({ 
   await login(page);
   await page.goto("/settings");
   await expect(page.getByText("Fixed safety boundaries")).toBeVisible();
-  await expect(page.getByText("Off · No email provider is connected.")).toBeVisible();
+  await expect(page.getByText("Off · No live email provider is connected.")).toBeVisible();
   await expect(page.getByRole("cell", { name: "lead.merge" }).first()).toBeVisible();
 });
 
