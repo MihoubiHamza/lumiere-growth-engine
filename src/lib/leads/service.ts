@@ -14,6 +14,7 @@ import {
 import type { Db, Tx } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { STAGE_LABEL } from "@/lib/leads/constants";
+import { lockSuppressions } from "@/lib/outreach/suppression";
 import { findDuplicates, orderPair, type DupCandidateResult } from "@/lib/leads/duplicates";
 import { FICTIONAL_HINT, fictionalProblems } from "@/lib/leads/fictional-guard";
 import { realDataGate } from "@/lib/real-data-gate";
@@ -459,22 +460,27 @@ export async function removeContact(db: Db, contactId: string, actorId: string) 
 // ─── Pipeline, legal status, archive, notes ─────────────────────────────
 
 export async function changeStage(db: Db, id: string, toStage: PipelineStage, actorId: string, reason?: string) {
-  return db.$transaction(async (tx) => {
-    const b = await tx.business.findUniqueOrThrow({ where: { id } });
-    if (b.stage === toStage) return b;
-    const now = new Date();
-    const updated = await tx.business.update({ where: { id }, data: { stage: toStage, stageChangedAt: now } });
-    await tx.stageChange.create({ data: { businessId: id, fromStage: b.stage, toStage, reason: reason ?? null, actorId, createdAt: now } });
-    await logActivity(tx, {
-      businessId: id,
-      type: ActivityType.STAGE_CHANGED,
-      summary: `Moved from ${STAGE_LABEL[b.stage]} to ${STAGE_LABEL[toStage]}`,
-      data: { from: b.stage, to: toStage, reason: reason ?? null },
-      actorId,
-    });
-    await audit(tx, { actorId, action: "lead.stage_change", entityType: "Business", entityId: id, data: { from: b.stage, to: toStage, reason: reason ?? null } });
-    return updated;
+  return db.$transaction((tx) => changeStageInTx(tx, id, toStage, actorId, reason));
+}
+
+/** The same stage change, inside a caller's transaction (so it commits or fails with the rest). */
+export async function changeStageInTx(tx: Tx, id: string, toStage: PipelineStage, actorId: string, reason?: string) {
+  // Suppressing a lead blocks contact: serialise it with the contact log's checks (see lockSuppressions).
+  if (toStage === "SUPPRESSED") await lockSuppressions(tx);
+  const b = await tx.business.findUniqueOrThrow({ where: { id } });
+  if (b.stage === toStage) return b;
+  const now = new Date();
+  const updated = await tx.business.update({ where: { id }, data: { stage: toStage, stageChangedAt: now } });
+  await tx.stageChange.create({ data: { businessId: id, fromStage: b.stage, toStage, reason: reason ?? null, actorId, createdAt: now } });
+  await logActivity(tx, {
+    businessId: id,
+    type: ActivityType.STAGE_CHANGED,
+    summary: `Moved from ${STAGE_LABEL[b.stage]} to ${STAGE_LABEL[toStage]}`,
+    data: { from: b.stage, to: toStage, reason: reason ?? null },
+    actorId,
   });
+  await audit(tx, { actorId, action: "lead.stage_change", entityType: "Business", entityId: id, data: { from: b.stage, to: toStage, reason: reason ?? null } });
+  return updated;
 }
 
 export async function verifyLegalStatus(db: Db, id: string, args: { legalForm: LegalForm; note: string }, actorId: string) {
@@ -541,6 +547,8 @@ export async function mergeLeads(db: Db, args: { survivorId: string; loserId: st
   if (survivorId === loserId) throw new LeadError("Pick two different leads.");
   return db.$transaction(
     async (tx) => {
+      // The merge copies blocks and archives the merged lead: serialise it with suppression writes and the contact log.
+      await lockSuppressions(tx);
       const [survivor, loser] = await Promise.all([
         tx.business.findUniqueOrThrow({ where: { id: survivorId }, include: { contacts: true } }),
         tx.business.findUniqueOrThrow({ where: { id: loserId }, include: { contacts: true } }),

@@ -48,6 +48,14 @@ describe("normalizePhone", () => {
     expect(normalizePhone("+44 20 7946 0501")).toBe("+442079460501");
     expect(normalizePhone("0044 113 496 0201")).toBe("+441134960201");
   });
+  it("regression: drops the UK trunk 0 written after the country code", () => {
+    const canonical = "+441134960123";
+    for (const raw of ["+44 (0)113 496 0123", "+44(0)1134960123", "+44 0113 496 0123", "0044 (0)113 496 0123", "44 (0)113 496 0123", "+44113 496 0123", "0113 496 0123"]) {
+      expect(normalizePhone(raw), raw).toBe(canonical);
+    }
+    expect(normalizePhone("+44 (0)7700 900123")).toBe("+447700900123");
+    expect(normalizePhone("+33 (0)6 12 34 56 78")).toBe("+330612345678"); // only the UK form is changed
+  });
   it("rejects unreadable numbers", () => {
     expect(normalizePhone("123")).toBeNull();
     expect(normalizePhone("call us")).toBeNull();

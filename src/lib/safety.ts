@@ -10,6 +10,12 @@ export const SAFETY = {
   paymentsEnabled: false,
   /** No hosting: the app and database listen on 127.0.0.1 only. */
   localOnly: true,
+  /**
+   * Phase 5 Calls & Visits log: contact with REAL records can't be logged. It
+   * stays false until the Algerian and UK legal questions have written answers
+   * (docs/compliance/). The log never makes a call or sends anything.
+   */
+  realContactLogging: false,
 } as const;
 
 // Real prospect data is not a constant: it is the two-key real-data gate in

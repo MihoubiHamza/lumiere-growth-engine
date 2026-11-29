@@ -70,12 +70,8 @@ test("an unknown sender goes to Unmatched, is never matched by name, and can be 
   await expect(page.getByRole("heading", { name: /Lark Beauty Rooms/ })).toBeVisible();
 });
 
-test("the Calls placeholder is marked as not scheduled, not as a Phase 4 feature", async ({ page }) => {
-  await login(page);
-  const calls = page.getByRole("navigation", { name: "Main" }).locator('[title="Not scheduled yet (see docs/roadmap.md)"]');
-  await expect(calls).toContainText("Calls");
-  await expect(calls).toContainText("Later");
-});
+// (The Calls nav item was a "Later" placeholder until Phase 5 M1; it is now a real
+// page, covered by e2e/calls.spec.ts.)
 
 test("an address shared by two leads is unmatched until linked by hand", async ({ page }) => {
   await login(page);

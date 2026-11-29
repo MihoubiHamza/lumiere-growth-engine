@@ -63,7 +63,7 @@ test("search, filter and open a lead, then move it through the pipeline with a n
   await page.getByRole("button", { name: "Move", exact: true }).click();
   await expect(page.getByText("Moved from Qualified to Interested")).toBeVisible();
 
-  await page.getByLabel("Note").fill("Prefers calls after 6pm (fictional).");
+  await page.getByLabel("Note", { exact: true }).fill("Prefers calls after 6pm (fictional).");
   await page.getByRole("button", { name: "Add note" }).click();
   await expect(page.getByText("Prefers calls after 6pm (fictional).").first()).toBeVisible();
 

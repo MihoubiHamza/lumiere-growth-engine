@@ -7,15 +7,16 @@ Every phase is built and tested on fictional data first. Real data, real email a
 | 0 | Plan, corrections, legal and provider constraints | Done (decision 0001) |
 | 1 | CRM: leads, contacts, pipeline, notes, reminders, import/export, audit log | Done |
 | 2 | Lead discovery: OpenStreetMap extracts, website enrichment, Companies House | Done, fictional only (real-data gate closed) |
-| 3 | Outreach engine: campaigns, sequences, eligibility, suppression, approval, fake provider | Done, simulated only (decision 0004) |
-| 4 | Reply inbox: conversations, matching, manual classification, drafts, tasks | Built and hardened after the acceptance audit, simulated only, awaiting review (decision 0005) |
-| 5 | Payments | Not started. Paddle is a candidate only (decision 0001) |
-| 6 | Analytics | Not started |
+| 3 | Outreach engine: campaigns, sequences, eligibility, suppression, approval, fake provider | Done, simulated only (decision 0004, commit `843fd18`) |
+| 4 | Reply inbox: conversations, matching, manual classification, drafts, tasks | Done, simulated only (decision 0005, commit `6ba487d`) |
+| 5 | First customer acquisition: legal and banking answers, UK-ready receptionist pilot (separate repository), a Calls & Visits log, one paid pilot, one paying salon | In progress: M1 (Calls & Visits log, fictional only) built, awaiting review. M2 onwards not started |
+| — | Payments integration | Postponed until a paying customer justifies it. Paddle is a candidate only (decision 0001) |
+| — | Analytics | Postponed |
 
 ## Not scheduled (each needs its own approval)
 
-- A live email provider (outbound or inbound). None reviewed allows unsolicited email (`docs/providers/email-providers.md`).
+- A live email provider (outbound or inbound). No sending service reviewed allows unsolicited email; the mailbox providers reviewed (Google Workspace, Microsoft) ban bulk unsolicited sending (`docs/providers/email-providers.md`). Individual emails from the owner's own mailbox still need the legal answers.
 - Public webhooks, a public unsubscribe endpoint (RFC 8058), hosting.
 - Real prospect data (the two-key real-data gate, after the Algerian legal review).
 - AI assistance (drafting or classification): a separate, costed proposal.
-- Calls: the nav shows a "Later" placeholder; it is not part of any built phase.
+- Calls & visits: the log (Phase 5, M1) records contact made outside the app. Logging contact with real records stays off until the legal answers.

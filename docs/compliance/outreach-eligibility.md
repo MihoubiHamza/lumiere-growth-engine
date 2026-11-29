@@ -91,7 +91,7 @@ Eligibility is checked when a lead is enrolled, again when a message is approved
   - A written legitimate-interests assessment.
   - Privacy information for contacts.
   - Whether the UK GDPR's territorial scope (Art. 3(2)) requires a UK representative.
-- **Provider.** No provider reviewed permits unsolicited email (`docs/providers/email-providers.md`).
+- **Provider.** No sending service reviewed permits unsolicited email; the mailbox providers reviewed (Google Workspace, Microsoft) ban bulk unsolicited sending (`docs/providers/email-providers.md`).
 - **Unsubscribe link.** It's a local page that needs a click to confirm. A public URL and true one-click (RFC 8058 POST) handling don't exist yet.
 
 ## Where it lives

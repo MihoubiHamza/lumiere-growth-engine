@@ -15,7 +15,12 @@ import {
 } from "@/lib/leads/constants";
 import { SCORE_DISCLAIMER } from "@/lib/safety";
 import type { ScoreFactor } from "@/lib/leads/scoring";
-import { defaultReminderDue, formatDate, formatDateTime } from "@/lib/format";
+import { defaultReminderDue, formatDate, formatDateTime, toLocalInputValue } from "@/lib/format";
+
+/** "Now" for the log form, as a UK-time input value. */
+function nowInputValue() {
+  return toLocalInputValue(new Date());
+}
 import { OriginBadge, ScoreBadge, StageBadge } from "@/components/badges";
 import { CategoryBadge, ConversationStatusBadge } from "@/components/inbox-badges";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -35,6 +40,7 @@ import {
   verifyLegalAction,
 } from "../actions";
 import { ContactForm, LegalStatusForm, NoteForm, ReminderForm } from "./panels";
+import { TouchpointForm } from "../../calls/touchpoint-form";
 
 const SOURCE_LABEL: Record<string, string> = {
   CSV_IMPORT: "CSV import",
@@ -315,7 +321,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
           <Card>
             <CardHeader>
               <CardTitle>Timeline</CardTitle>
-              <CardDescription>Emails, calls, proposals and payments join this timeline in later phases.</CardDescription>
+              <CardDescription>Everything that happened with this lead, including logged calls, visits and messages.</CardDescription>
             </CardHeader>
             <CardContent>
               <ol className="relative grid gap-3 border-l pl-4 text-sm">
@@ -440,6 +446,20 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
                     </li>
                   ))}
                 </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Log a call, visit or message</CardTitle>
+              <CardDescription>Records contact made outside the app. It shows on the timeline and the Calls &amp; visits page. Nothing is dialled or sent.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {lead.dataOrigin === "REAL" ? (
+                <p className="text-sm text-muted-foreground">Real records can&apos;t be logged yet: the legal questions are still open.</p>
+              ) : (
+                <TouchpointForm businessId={lead.id} contacts={lead.contacts.map((c) => ({ id: c.id, type: c.type, value: c.value, verification: c.verification }))} defaultWhen={nowInputValue()} stage={lead.stage} />
               )}
             </CardContent>
           </Card>

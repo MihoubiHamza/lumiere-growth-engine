@@ -53,9 +53,18 @@ It is completely separate from the Lumière receptionist repository and from n8n
 - **Approval queue:** every message is reviewed, edited, approved (with an accuracy confirmation) or rejected. Factual claims we can't back up block approval. Content, recipient, sender and eligibility are checked again at approval and at send.
 - **Safeguards:** global suppression list (email, domain and subdomains, business; history protected by the database), global kill switch (engaged by default), campaign pause, per-recipient exclusion, one address per campaign, a server-built footer (sender identity and signed unsubscribe link) the text can't change, one atomic send per message, append-only outreach events.
 - **Simulated tracking:** "Send (simulated)" uses the fake provider. You can simulate delivered, replied, bounced, unsubscribed and complained events. A bounce, unsubscribe or complaint stops every campaign writing to that address. A reply puts the address and the business on hold everywhere until you lift it. No open tracking, no pixels.
-- **Provider research:** `docs/providers/email-providers.md`. No provider reviewed allows unsolicited email, so none is connected.
+- **Provider research:** `docs/providers/email-providers.md`. No sending service reviewed allows unsolicited email, and the mailbox providers reviewed ban bulk unsolicited sending, so none is connected.
 
 > This system is an operational safeguard, not a claim of legal compliance.
+
+### Calls & visits (Phase 5, M1, fictional only)
+- Log contact made outside the app on the lead page: phone calls, visits and one-to-one messages, with the outcome, objections, their words, notes (lead notes), a next step (a task) and an optional stage change. Nothing is dialled or sent.
+- Every outbound call needs a **declared** TPS and CTPS check: you tick that you checked both registers yourself and give the time of each check (before the call, within 28 days, number not listed). The app records the declaration; it can't verify it.
+- Outbound contact is refused while anything blocks it: a suppression or reply hold on the lead, the number (new "Phone number" suppression type) or the address, an email do-not-contact on the lead, or a blocked duplicate lead sharing the number or address. "They contacted us" needs a confirmation; on a blocked lead it is recorded and flagged, without a next step or stage change.
+- The contact must fit the channel (phone for calls, SMS and WhatsApp; email for email). A logged contact only moves a lead forward, never out of Customer won, Lost or Suppressed. Each log is all-or-nothing.
+- "Asked not to be contacted" adds permanent, audited do-not-contact entries for the lead and the number or address used, and stops every campaign.
+- **Calls & visits** page: recent entries, channel and outcome counts, objection statistics.
+- Real records are refused until the legal questions have written answers.
 
 ### Reply inbox (Phase 4, demo mode)
 - **Inbox views:** All, Unread, Needs review, Needs reply, Interested, Questions, Objections, Not interested, Unsubscribed, Unmatched, Archived. Search, campaign filter, sorting, unread badge in the nav.
@@ -155,8 +164,8 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **196 unit + 131 integration tests (327)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
-- `npm run test:e2e`: **27 browser tests** against a production build with its own database, the sample data and a running worker.
+- `npm test`: **231 unit + 166 integration tests (397)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm run test:e2e`: **33 browser tests** against a production build with its own database, the sample data and a running worker.
 - No test touches an external website or API: discovery tests use fictional fixtures and a local test server, and outreach tests use the fake provider.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.
 
@@ -168,6 +177,7 @@ npm run test:e2e
 | `src/lib/leads/` | Lead service (all writes), normalisation, duplicates, scoring, services vocabulary, fictional-data guard, queries |
 | `src/lib/discovery/` | OSM tags/parsing/area/sources, website fetcher and extractor, Companies House, analysis, pipeline, review/import, worker handlers, fictional fixtures |
 | `src/lib/outreach/` | Campaigns, sequences, personalisation, eligibility, policies, suppression, messages/approval, fake provider, kill switch |
+| `src/lib/touchpoints/` | Calls & Visits log: vocabulary, TPS/CTPS screening rule, statistics (`rules.ts`) and logging on the existing Activity/Note/Reminder/Suppression systems (`service.ts`) |
 | `src/lib/inbox/` | Fake inbound provider and fixtures, idempotent ingestion and matching, conversations (views, classification, linking, notes, drafts, tasks), timeline |
 | `src/lib/real-data-gate.ts` | The two-key real-data gate |
 | `src/lib/queue.ts`, `src/worker/` | pg-boss queues and the background worker |
@@ -192,7 +202,7 @@ npm run test:e2e
   - Reading a whole-country extract takes minutes; use regional extracts.
 - The fictional-data guard can't tell whether a business *name* is real; it checks domains and phone numbers.
 - Outreach (Phase 3):
-  - Sending is simulated only. No provider is connected, and none reviewed allows unsolicited email.
+  - Sending is simulated only. No provider is connected: no sending service reviewed allows unsolicited email, and the mailbox providers ban bulk unsolicited sending.
   - Only a GB policy can be edited in Settings. Other countries have no policy, so they're blocked.
   - The unsubscribe page is local (127.0.0.1) and needs a click; there's no public RFC 8058 one-click endpoint.
   - Simulated events come from buttons, not from a provider webhook.

@@ -13,7 +13,7 @@ The owner asked for campaigns, sequences, personalisation, eligibility, suppress
 
 1. **Fake provider only.**
    - `EmailProvider` is an interface. `FakeEmailProvider` keeps an in-memory outbox and refuses REAL records and HTML/tracking images.
-   - No reviewed provider allows unsolicited email (`docs/providers/email-providers.md`).
+   - No reviewed sending service allows unsolicited email, and the mailbox providers reviewed ban bulk unsolicited sending (`docs/providers/email-providers.md`).
 2. **Sending is manual.**
    - "Send (simulated)" is a button on an approved message.
    - The worker never sends. Follow-ups are drafted automatically after a send, but each one needs approval.

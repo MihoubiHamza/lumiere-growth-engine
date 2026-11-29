@@ -2,29 +2,34 @@
 
 **Status: no live provider is connected or recommended.** Phase 3 uses `FakeEmailProvider` only (`src/lib/outreach/provider.ts`).
 
-Last checked: 28 November 2026. Policies change: re-read the live pages before any decision. These notes summarise each provider's own published policy. They are not legal advice.
+Last checked: 28–29 November 2026. Policies change: re-read the live pages before any decision. These notes summarise each provider's own published policy. They are not legal advice, and one provider's policy says nothing about another's.
 
 ## The question
 
 Can a provider be used to email UK salons that never opted in to hear from Lumière (cold B2B prospecting), even in small, targeted, hand-reviewed volumes?
 
+There are two different kinds of service, and their policies answer different questions:
+- **Sending services** (SendGrid, Mailgun, Postmark, Resend, Brevo, Amazon SES) send email for an application or a campaign.
+- **Mailbox providers** (Google Workspace, Microsoft Exchange Online) host the owner's own mailbox, from which a person writes individual emails.
+
 ## Findings
 
-| Provider | What its own policy says | Fit for cold B2B prospecting |
-|---|---|---|
-| Twilio SendGrid | Affirmative consent is required for all non-transactional email. Consent can't come from a third party, a lead generator or a purchased list. Purchased or rented lists are prohibited. | No |
-| Mailgun (Sinch) | Non-transactional email only to people who gave clear, explicit, provable consent. Third-party, bought, rented or scraped lists are prohibited. | No |
-| Postmark | Earlier finding: no unsolicited email. **Not re-confirmed today**: re-read postmarkapp.com/terms before relying on it. | No (pending re-check) |
-| Google Workspace (Gmail) | The Workspace AUP bans using the services to generate or facilitate unsolicited bulk commercial email. Gmail API outreach was already rejected in decision 0001. | No |
-| Microsoft Exchange Online | Microsoft says Exchange Online doesn't support bulk or high-volume email and adds an external-recipient rate limit. It points to Azure Communication Services for volume. | No |
-| Azure Communication Services Email | Built for transactional, bulk and marketing email. Needs an Azure subscription (paid). Its consent terms were not reviewed. | Unknown, not reviewed |
-| Resend (Phase 0) | Its AUP forbids cold outreach. | No |
-| Brevo (Phase 0) | Zero-tolerance anti-spam policy, consent required. | No |
-| Amazon SES (Phase 0) | Purchased or third-party lists are banned. | No |
+| Provider | Kind | What its own policy says | Fit for cold B2B prospecting |
+|---|---|---|---|
+| Twilio SendGrid | Sending service | Affirmative consent is required for all non-transactional email. Consent can't come from a third party, a lead generator or a purchased list. Purchased or rented lists are prohibited. | No |
+| Mailgun (Sinch) | Sending service | Non-transactional email only to people who gave clear, explicit, provable consent. Third-party, bought, rented or scraped lists are prohibited. | No |
+| Postmark | Sending service | Unsolicited messages are grounds for suspension or termination (Terms, acceptable use). Its spam policy allows sending only to recipients who agreed to receive email from you, and bans purchased or rented lists. Re-checked 29 Nov 2026; no clause uses the words "cold outreach". | No |
+| Resend | Sending service | Its AUP explicitly prohibits unsolicited messages, including cold outreach, purchased lists and scraped data. Re-checked 29 Nov 2026. | No |
+| Brevo | Sending service | Scraped, acquired, purchased or third-party lists are forbidden; marketing needs opt-in consent. Re-checked 29 Nov 2026. | No |
+| Amazon SES | Sending service | SES documentation: renting or purchasing lists violates the AWS AUP and isn't allowed under any circumstances. The AUP's own anti-spam wording was read only through a third-party copy on 29 Nov 2026: re-read aws.amazon.com/aup. | No |
+| Azure Communication Services Email | Sending service | Built for transactional, bulk and marketing email. Needs an Azure subscription (paid). Its consent terms were not reviewed. | Unknown, not reviewed |
+| Google Workspace (Gmail) | Mailbox provider | The Workspace AUP bans using the services to generate or facilitate **unsolicited bulk** commercial email. Gmail API outreach was already rejected in decision 0001. | **Bulk or automated sending: no.** Individual emails written by hand from the owner's mailbox are not what this clause addresses; they still need the legal answers below and must respect the provider's terms. |
+| Microsoft Exchange Online | Mailbox provider | Exchange Online doesn't support bulk or high-volume email and applies an external-recipient rate limit; Microsoft points to Azure Communication Services for volume. | **Bulk sending: no.** Individual emails from the owner's mailbox are a different case, under the same conditions as above. |
 
 ## Conclusion
 
-- No mainstream transactional or marketing provider reviewed so far permits sending to people who did not opt in.
+- **No sending service reviewed** permits sending to people who did not opt in.
+- **The mailbox providers reviewed** ban bulk or high-volume unsolicited sending. Their policies don't prohibit a person writing an individual business email from their own mailbox. That is not permission to prospect: the law (UK PECR, UK GDPR, Algerian Law 18-07/25-11) decides that, and those answers are still pending.
 - So Phase 3 builds the architecture (the `EmailProvider` interface, List-Unsubscribe headers, event handling, suppression) and tests it with the fake provider only.
 - Choosing a provider is a **separate decision** that needs:
   - a current policy that explicitly allows the intended use (URL, date and clause recorded here);
@@ -40,9 +45,12 @@ Can a provider be used to email UK salons that never opted in to hear from Lumi�
 - Twilio SendGrid, Email Prohibited Content Types and Uses: https://support.sendgrid.com/hc/en-us/articles/4404316003483-Email-Prohibited-Content-Types-and-Uses
 - Twilio Email Policy: https://www.twilio.com/en-us/legal/service-country-specific-terms/email
 - Mailgun Acceptable Use Policy: https://www.mailgun.com/legal/aup/
+- Postmark Terms of Service: https://postmarkapp.com/terms-of-service
+- Postmark spam policy (Postmark-hosted page): http://pm.mtasv.net/
+- Resend Acceptable Use Policy: https://resend.com/legal/acceptable-use
+- Brevo Anti-Spam Policy: https://www.brevo.com/legal/antispampolicy/ and help article https://help.brevo.com/hc/en-us/articles/209405205
+- Amazon SES sending review FAQs: https://docs.aws.amazon.com/ses/latest/DeveloperGuide/faqs-enforcement.html
+- AWS Acceptable Use Policy: https://aws.amazon.com/aup
 - Google Workspace and Cloud Identity Acceptable Use Policy: https://workspace.google.com/terms/use_policy.html
 - Microsoft, Exchange Online external recipient rate limit: https://techcommunity.microsoft.com/blog/exchange/exchange-online-to-introduce-external-recipient-rate-limit/4114733
 - Microsoft, Azure Communication Services email overview: https://learn.microsoft.com/azure/communication-services/concepts/email/email-overview
-- Resend Acceptable Use Policy: https://resend.com/legal/acceptable-use
-- Brevo Anti-Spam Policy: https://www.brevo.com/legal/antispampolicy/
-- AWS Acceptable Use Policy: https://aws.amazon.com/aup

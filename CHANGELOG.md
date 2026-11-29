@@ -1,5 +1,58 @@
 # Changelog
 
+## 2026-11-29 — Phase 5 (M1): Calls & Visits log (fictional only; nothing is dialled or sent)
+
+**What**
+- **Calls & Visits log** for contact made outside the app: phone calls, visits and one-to-one messages (email, SMS, WhatsApp, Instagram DM, Facebook DM, other).
+  - Records the channel, direction (we contacted them / they contacted us), contact, person spoken to, time, outcome, up to 4 objection categories, their words, notes and a next step.
+  - Built on the existing systems:
+    - each log is an **Activity** on the lead's timeline (new types `CALL_LOGGED`, `VISIT_LOGGED`, `MESSAGE_LOGGED`; details in its data field);
+    - notes are **Notes**, next steps are **Reminders** (tasks), stage changes go through **`changeStage`**, and "do not contact" is a **SuppressionEntry**.
+  - Every log is audited (`touchpoint.log`).
+- **Server-side rules** (`src/lib/touchpoints/`):
+  - **REAL records are refused** (new constant `SAFETY.realContactLogging = false`), as are archived and merged leads.
+  - **Outbound contact is refused** when anything blocks it:
+    - a business-level entry or reply hold on the lead, or the lead in the Suppressed stage;
+    - the chosen phone number (new `PHONE` suppression kind), email address or domain;
+    - a do-not-contact or complaint on any of the lead's email addresses (all channels; an unsubscribe or bounce only blocks email to that address);
+    - another lead sharing the chosen number or address that is blocked at business level or in the Suppressed stage (duplicate leads).
+  - **Inbound** ("they contacted us") needs a ticked confirmation and how they got in touch. On a blocked lead it is recorded and flagged "recorded while blocked", and it can't add a next step or move the stage.
+  - **Every outbound call needs a declared TPS and CTPS check**: the owner ticks that they checked both registers themselves and records the date **and time** of each check, no later than the call and no more than 28 days before it, and the number on neither register. The app records the declaration; it does not and can't verify it. This is the conservative reading; it is an operational rule, not legal advice.
+  - **The contact must fit the channel**: calls, SMS and WhatsApp need one of the lead's phone numbers, email needs one of its email addresses, social messages take no phone or email. Contacts marked invalid are refused.
+  - **Stage changes only move forward** (or to Lost), and never out of Customer won, Lost or Suppressed.
+  - Dates can't be in the future or before 2020, and a next step can't be due before the contact happened.
+  - **"Asked not to be contacted"** places audited DO_NOT_CONTACT entries for the lead and for the number or address used (permanent, protected by the existing trigger), stops every campaign for the lead and moves it to Suppressed (a won customer keeps its stage). It refuses a next step or a stage change.
+  - **All-or-nothing:** the checks and every write (note, task, timeline entry, suppressions, stage change, audit) run in one transaction. It holds a database lock that every suppression write also takes, so a suppression added at the same moment can't slip past the checks.
+- **Lead page:** a "Log a call, visit or message" card. The contact list follows the channel, stage choices follow the rules, screening fields appear for outbound calls, and real records see a notice instead of the form.
+- **Calls & visits page** (`/calls`, replacing the nav placeholder): recent entries, counts by channel and outcome, and objection statistics, filtered by period and channel. Each entry shows when it happened and when it was logged; the timeline entry is dated when it was logged.
+- **Suppression list:** a "Phone number" type (stored in E.164; blocks calls, SMS and WhatsApp to it on every lead).
+- **Migrations** (additive; applied to the dev database; no drift):
+  - `20261129150000_phase5_calls_visits`: three activity types and an index on (type, date);
+  - `20261129180000_phase5_phone_suppression`: the `PHONE` suppression kind.
+- **Docs:** the roadmap (Phase 4 done at `6ba487d`; Phase 5 First Customer Acquisition; payments postponed) and the email-provider wording. Sending services and mailbox providers are now distinguished, and Postmark, Resend, Brevo and SES were re-checked on 29 November.
+
+**Why**
+- Phase 5, milestone M1 as approved: one place to record real-world sales contact and objections, built and tested in fictional mode before any legal clearance.
+- The M1 read-only review found 8 issues, all fixed before acceptance: phone and duplicate-lead suppression, the inbound bypass, partial saves, TPS/CTPS wording and same-day times, the check-then-write race, contacts per channel, backward stage moves, and logged vs occurred dates.
+- The race fix also makes the lead merge and any move to Suppressed take the same lock.
+- A final review closed three more gaps:
+  - a duplicate lead is also blocked by a do-not-contact, complaint or previous suppression on the other lead's own email address;
+  - UK numbers written "+44 (0)113…" now resolve to the same number as "0113…" (`normalizePhone`, shared with Phase 1; no stored number was in that form);
+  - the public unsubscribe link (and any provider event without a signed-in owner) now records the unsubscribe and the move to Suppressed in one transaction, under the same lock. The token check and the public page are unchanged.
+
+**Tests**
+- 231 unit + 166 integration (397), up from 327. Each review issue has a regression test that reproduces it (marked "regression:").
+  - The race tests hold a suppression (or a move to Suppressed) open in one transaction while a log runs in another; with the lock removed they fail.
+  - The all-or-nothing tests inject a database failure on the stage change and check that nothing else was saved.
+- 33 browser tests (`e2e/calls.spec.ts`: sign-in; the declared screening with refusals for an old check, no declaration and a same-day check after the call; a valid call with objections and a next step; the contact list per channel; a Customer won lead; a phone suppression; do-not-contact on a visit; inbound on a blocked lead; the dashboard with both dates).
+  - The old "Calls is a Later placeholder" browser test was removed because the page now exists; its replacement checks the real nav link.
+  - Two existing selectors were made exact because the new form added similar labels ("Notes…", "CTPS…"). No assertion was removed.
+
+**Not done (on purpose)**
+- No real data, calls, messages, providers or purchases.
+- M2 (receptionist), M3 (hosting) and the legal gates have not started.
+- Nothing committed or pushed. The real-data gate stays closed, the kill switch engaged, `SAFETY.realContactLogging` and `SAFETY.outreachEnabled` false.
+
 ## 2026-11-29 — Phase 4 hardening (acceptance audit fixes; nothing is sent or received)
 
 **What** (the 11 audit issues)

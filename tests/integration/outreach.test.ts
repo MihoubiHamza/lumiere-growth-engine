@@ -25,12 +25,13 @@ import {
   simulateEvent,
   unsubscribeByMessage,
   composeText,
+  moveToStage,
 } from "@/lib/outreach/messages";
 import { assessLead } from "@/lib/outreach/eligibility";
 import { CONSERVATIVE_DEFAULT_RULES, getPolicy, savePolicy } from "@/lib/outreach/policy";
 import { FakeEmailProvider, getEmailProvider } from "@/lib/outreach/provider";
 import { killSwitchEngaged, setKillSwitch, setSenderIdentity } from "@/lib/outreach/settings";
-import { addSuppression, findSuppressions, liftSuppression } from "@/lib/outreach/suppression";
+import { addSuppression, findSuppressions, liftSuppression, lockSuppressions } from "@/lib/outreach/suppression";
 import { SAMPLE_STEPS } from "@/lib/outreach/personalize";
 import { lead, makeUser, resetDb } from "./helpers";
 
@@ -361,6 +362,49 @@ describe("suppression, kill switch, pause and simulated sending", () => {
     await unsubscribeByMessage(prisma, m.id);
     expect(await prisma.outreachEvent.count({ where: { type: "UNSUBSCRIBED" } })).toBe(1);
     expect(await prisma.suppressionEntry.count({ where: { reason: "UNSUBSCRIBED" } })).toBe(1);
+  });
+
+  it("regression: the unsubscribe link's suppression and its move to Suppressed commit together", async () => {
+    const { m } = await approved();
+    const before = (await prisma.business.findUniqueOrThrow({ where: { id: m.businessId } })).stage;
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION lge_test_fail_stage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected stage failure'; END $$`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER lge_test_fail_stage BEFORE INSERT ON "StageChange" FOR EACH ROW EXECUTE FUNCTION lge_test_fail_stage()`);
+    try {
+      await expect(unsubscribeByMessage(prisma, m.id)).rejects.toThrow(/injected stage failure/);
+    } finally {
+      await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS lge_test_fail_stage ON "StageChange"`);
+      await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS lge_test_fail_stage()`);
+    }
+    expect(await prisma.suppressionEntry.count({ where: { reason: "UNSUBSCRIBED" } })).toBe(0);
+    expect((await prisma.business.findUniqueOrThrow({ where: { id: m.businessId } })).stage).toBe(before);
+    // Clicking again works once the fault is gone.
+    await unsubscribeByMessage(prisma, m.id);
+    expect(await prisma.suppressionEntry.count({ where: { reason: "UNSUBSCRIBED" } })).toBe(1);
+    expect((await prisma.business.findUniqueOrThrow({ where: { id: m.businessId } })).stage).toBe("SUPPRESSED");
+  });
+
+  it("regression: a move to Suppressed with no signed-in actor waits for the shared lock", async () => {
+    const { m } = await approved();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const heldP = new Promise<void>((r) => (held = r));
+    const t1 = prisma.$transaction(
+      async (tx) => {
+        await lockSuppressions(tx); // e.g. a contact log in flight
+        held();
+        await gate;
+      },
+      { timeout: 20_000 },
+    );
+    await heldP;
+    const t2 = moveToStage(prisma, m.businessId, "SUPPRESSED", null, "Unsubscribed via email link");
+    await new Promise((r) => setTimeout(r, 400));
+    expect((await prisma.business.findUniqueOrThrow({ where: { id: m.businessId } })).stage).not.toBe("SUPPRESSED");
+    release();
+    await t1;
+    expect(await t2).toBe(true);
+    expect((await prisma.business.findUniqueOrThrow({ where: { id: m.businessId } })).stage).toBe("SUPPRESSED");
   });
 
   it("excluding a recipient and archiving a campaign cancel pending messages", async () => {

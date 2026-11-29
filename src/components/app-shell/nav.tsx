@@ -36,7 +36,7 @@ const ITEMS: Item[] = [
   { href: "/outreach/queue", label: "Approval queue", icon: ClipboardCheckIcon },
   { href: "/suppressions", label: "Suppression list", icon: BanIcon },
   { href: "/inbox", label: "Inbox", icon: InboxIcon },
-  { href: "/calls", label: "Calls", icon: PhoneIcon, phase: "later" },
+  { href: "/calls", label: "Calls & visits", icon: PhoneIcon },
   { href: "/payments", label: "Payments", icon: CreditCardIcon, phase: 5 },
   { href: "/analytics", label: "Analytics", icon: LineChartIcon, phase: 6 },
   { href: "/settings", label: "Settings", icon: SettingsIcon },

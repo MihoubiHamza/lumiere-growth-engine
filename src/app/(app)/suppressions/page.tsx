@@ -104,10 +104,11 @@ export default async function SuppressionsPage({ searchParams }: PageProps<"/sup
                 <NativeSelect id="kind" name="kind" defaultValue="EMAIL">
                   <option value="EMAIL">Email address</option>
                   <option value="DOMAIN">Whole domain</option>
+                  <option value="PHONE">Phone number (blocks calls, SMS and WhatsApp on every lead)</option>
                 </NativeSelect>
               </Field>
-              <Field label="Email or domain" htmlFor="value">
-                <Input id="value" name="value" required placeholder="info@salon.example or salon.example" />
+              <Field label="Email, domain or phone number" htmlFor="value">
+                <Input id="value" name="value" required placeholder="info@salon.example, salon.example or 0113 496 0000" />
               </Field>
               <Field label="Reason" htmlFor="reason" hint="Only manual blocks (and reply holds) can be lifted later.">
                 <NativeSelect id="reason" name="reason" defaultValue="DO_NOT_CONTACT">

@@ -415,6 +415,10 @@ enum ActivityType {
   OUTREACH_STOPPED
   CONVERSATION_CLASSIFIED
   CONVERSATION_LINKED
+  // Phase 5: contact made outside the app, logged by hand (fictional only for now).
+  CALL_LOGGED
+  VISIT_LOGGED
+  MESSAGE_LOGGED
 }
 
 model Activity {
@@ -430,6 +434,7 @@ model Activity {
 
   @@index([businessId, createdAt])
   @@index([createdAt])
+  @@index([type, createdAt])
 }
 
 enum ReminderStatus {
@@ -703,6 +708,8 @@ enum SuppressionKind {
   EMAIL
   DOMAIN
   BUSINESS
+  // A phone number (E.164), on every lead that uses it: calls, SMS, WhatsApp.
+  PHONE
 }
 
 enum SuppressionReason {

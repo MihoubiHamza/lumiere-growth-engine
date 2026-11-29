@@ -85,6 +85,8 @@ export function normalizePhone(raw: string, countryCode = "GB"): string | null {
   } else {
     return null;
   }
+  // UK numbers never start with 0 after the country code: "+44 (0)113…" and "0044 (0)113…" drop the trunk 0.
+  if (digits.startsWith("440")) digits = `44${digits.slice(3)}`;
   if (digits.length < 8 || digits.length > 15) return null;
   return `+${digits}`;
 }

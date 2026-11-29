@@ -12,12 +12,12 @@ import type { Db, Tx } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { STAGE_ORDER } from "@/lib/leads/constants";
 import { normalizeEmail } from "@/lib/leads/normalize";
-import { changeStage } from "@/lib/leads/service";
+import { changeStage, changeStageInTx } from "@/lib/leads/service";
 import { OutreachError, outreachEvent, stopAllOutreachFor } from "./campaigns";
 import { assessLead } from "./eligibility";
 import { checkContent, complianceFooter, renderTemplate, resolveVariables, senderHash, unsubscribeUrl, type MessageWarning } from "./personalize";
 import { assertProviderAllowed, getEmailProvider, type EmailProvider, type FakeEmailProvider, type ProviderEvent, type ProviderEventType } from "./provider";
-import { addSuppression, findSuppressions, normalizeSuppressionValue } from "./suppression";
+import { addSuppression, findSuppressions, lockSuppressions, normalizeSuppressionValue } from "./suppression";
 import { getSenderIdentity, killSwitchEngaged, setSenderIdentity, type SenderIdentity } from "./settings";
 
 const DAY = 86_400_000;
@@ -569,16 +569,13 @@ export async function handleProviderEvent(db: Db, ev: ProviderEvent, actorId: st
         },
       });
     }
+    // Pipeline, in the same transaction (so the suppression and the stage commit together):
+    // a reply moves the lead to Replied; an unsubscribe or complaint to Suppressed.
+    const b = await tx.business.findUniqueOrThrow({ where: { id: m.businessId } });
+    const to: PipelineStage | null =
+      ev.type === "UNSUBSCRIBED" || ev.type === "COMPLAINED" ? "SUPPRESSED" : ev.type === "REPLIED" && STAGE_ORDER[b.stage] < STAGE_ORDER.REPLIED ? "REPLIED" : null;
+    if (to && b.stage !== to) await setStageInTx(tx, b, to, actorId, summaries[ev.type]);
   });
-  // Pipeline: a reply moves the lead to Replied; an unsubscribe or complaint to Suppressed.
-  const b = await db.business.findUniqueOrThrow({ where: { id: m.businessId } });
-  const to: PipelineStage | null =
-    ev.type === "UNSUBSCRIBED" || ev.type === "COMPLAINED" ? "SUPPRESSED" : ev.type === "REPLIED" && STAGE_ORDER[b.stage] < STAGE_ORDER.REPLIED ? "REPLIED" : null;
-  if (to && b.stage !== to && actorId) await changeStage(db, b.id, to, actorId, `${summaries[ev.type]}`);
-  else if (to && b.stage !== to) {
-    await db.business.update({ where: { id: b.id }, data: { stage: to, stageChangedAt: new Date() } });
-    await db.stageChange.create({ data: { businessId: b.id, fromStage: b.stage, toStage: to, reason: summaries[ev.type] } });
-  }
   return m;
 }
 
@@ -604,8 +601,8 @@ export async function unsubscribeByMessage(db: Db, messageId: string) {
     if (!r.already || r.stopped) {
       await tx.activity.create({ data: { businessId: m.businessId, type: ActivityType.OUTREACH_STOPPED, summary: `Unsubscribed via email link — outreach stopped (${r.stopped} sequence(s))` } });
     }
+    await moveToStageInTx(tx, m.businessId, "SUPPRESSED", null, "Unsubscribed via email link");
   });
-  await moveToStage(db, m.businessId, "SUPPRESSED", null, "Unsubscribed via email link");
   return m;
 }
 
@@ -678,14 +675,32 @@ export async function applyUnsubscribe(
 
 /** Moves a lead to a pipeline stage without going backwards (SUPPRESSED always applies; nothing leaves SUPPRESSED). */
 export async function moveToStage(db: Db, businessId: string, to: PipelineStage, actorId: string | null, reason: string) {
-  const b = await db.business.findUniqueOrThrow({ where: { id: businessId } });
+  return db.$transaction((tx) => moveToStageInTx(tx, businessId, to, actorId, reason));
+}
+
+/** The same move inside a caller's transaction. */
+export async function moveToStageInTx(tx: Tx, businessId: string, to: PipelineStage, actorId: string | null, reason: string) {
+  // Lock first, then read: a move to Suppressed is serialised with the contact log and suppression writes.
+  if (to === "SUPPRESSED") await lockSuppressions(tx);
+  const b = await tx.business.findUniqueOrThrow({ where: { id: businessId } });
   if (b.stage === to || b.stage === "SUPPRESSED") return false;
   if (to !== "SUPPRESSED" && to !== "LOST" && STAGE_ORDER[b.stage] >= STAGE_ORDER[to]) return false;
   if (to === "LOST" && (b.stage === "CUSTOMER_WON" || b.stage === "LOST")) return false;
-  if (actorId) await changeStage(db, b.id, to, actorId, reason);
-  else {
-    await db.business.update({ where: { id: b.id }, data: { stage: to, stageChangedAt: new Date() } });
-    await db.stageChange.create({ data: { businessId: b.id, fromStage: b.stage, toStage: to, reason } });
-  }
+  await setStageInTx(tx, b, to, actorId, reason);
   return true;
+}
+
+/**
+ * Writes a stage change. With an actor it is the full audited change (changeStageInTx).
+ * Without one (the public unsubscribe link, a provider event) it records the move as
+ * before, but now under the suppression lock when the target is Suppressed.
+ */
+async function setStageInTx(tx: Tx, b: { id: string; stage: PipelineStage }, to: PipelineStage, actorId: string | null, reason: string) {
+  if (actorId) {
+    await changeStageInTx(tx, b.id, to, actorId, reason);
+    return;
+  }
+  if (to === "SUPPRESSED") await lockSuppressions(tx);
+  await tx.business.update({ where: { id: b.id }, data: { stage: to, stageChangedAt: new Date() } });
+  await tx.stageChange.create({ data: { businessId: b.id, fromStage: b.stage, toStage: to, reason } });
 }
