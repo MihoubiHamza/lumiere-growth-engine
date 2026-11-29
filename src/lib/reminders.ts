@@ -1,14 +1,22 @@
-import { ActivityType, ReminderStatus } from "@/generated/prisma/enums";
+import { ActivityType, ReminderStatus, type TaskPriority } from "@/generated/prisma/enums";
 import type { Db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 
 export async function createReminder(
   db: Db,
-  args: { businessId: string; title: string; dueAt: Date; notes?: string; actorId: string },
+  args: { businessId: string; title: string; dueAt: Date; notes?: string; priority?: TaskPriority; conversationId?: string | null; actorId: string },
 ) {
   return db.$transaction(async (tx) => {
     const r = await tx.reminder.create({
-      data: { businessId: args.businessId, title: args.title, dueAt: args.dueAt, notes: args.notes ?? null, createdById: args.actorId },
+      data: {
+        businessId: args.businessId,
+        title: args.title,
+        dueAt: args.dueAt,
+        notes: args.notes ?? null,
+        priority: args.priority ?? "NORMAL",
+        conversationId: args.conversationId ?? null,
+        createdById: args.actorId,
+      },
     });
     await tx.activity.create({
       data: {

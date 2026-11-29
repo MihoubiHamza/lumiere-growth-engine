@@ -20,6 +20,7 @@ import {
   editMessage,
   refreshDrafts,
   rejectMessage,
+  handleProviderEvent,
   sendMessageSimulated,
   simulateEvent,
   unsubscribeByMessage,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/outreach/messages";
 import { assessLead } from "@/lib/outreach/eligibility";
 import { CONSERVATIVE_DEFAULT_RULES, getPolicy, savePolicy } from "@/lib/outreach/policy";
-import { FakeEmailProvider } from "@/lib/outreach/provider";
+import { FakeEmailProvider, getEmailProvider } from "@/lib/outreach/provider";
 import { killSwitchEngaged, setKillSwitch, setSenderIdentity } from "@/lib/outreach/settings";
 import { addSuppression, findSuppressions, liftSuppression } from "@/lib/outreach/suppression";
 import { SAMPLE_STEPS } from "@/lib/outreach/personalize";
@@ -319,7 +320,13 @@ describe("suppression, kill switch, pause and simulated sending", () => {
     await setCampaignStatus(prisma, c.id, "READY_FOR_REVIEW", actorId);
     await setCampaignStatus(prisma, c.id, "ACTIVE", actorId);
     await sendMessageSimulated(prisma, { messageId: m.id, actorId });
-    await simulateEvent(prisma, { messageId: m.id, type, detail: "fictional", actorId });
+    // Replies arrive as provider events here (the webhook path); simulated replies go through the inbox.
+    if (type === "REPLIED") {
+      const sent = await prisma.outreachMessage.findUniqueOrThrow({ where: { id: m.id } });
+      await handleProviderEvent(prisma, getEmailProvider().simulate(sent.providerMessageId!, "REPLIED", "fictional"), actorId);
+    } else {
+      await simulateEvent(prisma, { messageId: m.id, type, detail: "fictional", actorId });
+    }
 
     const e = await prisma.campaignEnrollment.findFirstOrThrow({ where: { campaignId: c.id } });
     expect(e.status).toBe("STOPPED");

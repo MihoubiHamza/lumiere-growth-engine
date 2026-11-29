@@ -19,6 +19,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { approveMessageAction, editMessageAction, rejectMessageAction, returnToDraftAction, sendSimulatedAction, simulateEventAction } from "../../../campaigns/actions";
+import { simulateReplyAction } from "../../../inbox/actions";
+import { ReplyExamples } from "../../../inbox/reply-examples";
+import { FAKE_REPLIES } from "@/lib/inbox/provider";
 
 export const metadata: Metadata = { title: "Message" };
 
@@ -246,14 +249,33 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
                 </ActionForm>
               ) : null}
               {m.status === "SENT" ? (
+                <ActionForm action={simulateReplyAction} className="grid gap-2 rounded-lg border border-dashed border-violet-500/50 p-3">
+                  <input type="hidden" name="messageId" value={m.id} />
+                  <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <SimulatedBadge /> Simulate a reply from {m.toEmail}. It goes to the Inbox, labelled simulated; nothing is really received.
+                  </p>
+                  <Field label="Pick an example" htmlFor="sim-example" hint="Or write your own text below. All examples are fictional.">
+                    <ReplyExamples targetId="sim-body" />
+                  </Field>
+                  <Field label="Reply text" htmlFor="sim-body">
+                    <Textarea id="sim-body" name="body" rows={4} required defaultValue={FAKE_REPLIES.INTERESTED.body} />
+                  </Field>
+                  <div>
+                    <SubmitButton size="sm" variant="outline">
+                      Simulate a reply
+                    </SubmitButton>
+                  </div>
+                </ActionForm>
+              ) : null}
+              {m.status === "SENT" ? (
                 <ActionForm action={simulateEventAction} className="grid gap-2">
                   <input type="hidden" name="messageId" value={m.id} />
                   <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <SimulatedBadge /> Pretend the provider reported an event, to test the follow-up rules.
+                    <SimulatedBadge /> Pretend the provider reported a delivery event, to test the follow-up rules. (Replies go through the form above.)
                   </p>
-                  <Input name="detail" placeholder="Optional detail (e.g. reply text)" aria-label="Event detail" className="h-8" />
+                  <Input name="detail" placeholder="Optional detail (e.g. bounce reason)" aria-label="Event detail" className="h-8" />
                   <div className="flex flex-wrap gap-2">
-                    {(["DELIVERED", "REPLIED", "BOUNCED", "UNSUBSCRIBED", "COMPLAINED"] as const).map((t) => (
+                    {(["DELIVERED", "BOUNCED", "UNSUBSCRIBED", "COMPLAINED"] as const).map((t) => (
                       <Button key={t} type="submit" name="type" value={t} size="xs" variant="outline">
                         Simulate {t.toLowerCase()}
                       </Button>

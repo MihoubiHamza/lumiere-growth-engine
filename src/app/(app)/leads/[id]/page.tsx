@@ -17,6 +17,7 @@ import { SCORE_DISCLAIMER } from "@/lib/safety";
 import type { ScoreFactor } from "@/lib/leads/scoring";
 import { defaultReminderDue, formatDate, formatDateTime } from "@/lib/format";
 import { OriginBadge, ScoreBadge, StageBadge } from "@/components/badges";
+import { CategoryBadge, ConversationStatusBadge } from "@/components/inbox-badges";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -93,6 +94,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
     },
     orderBy: { score: "desc" },
   });
+
+  const conversations = await prisma.conversation.findMany({ where: { businessId: id }, orderBy: { lastMessageAt: "desc" }, take: 10 });
 
   const q = lead.qualifications[0];
   const factors = (q?.factors ?? []) as unknown as ScoreFactor[];
@@ -408,6 +411,36 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
                   <LegalStatusForm action={verifyLegalAction.bind(null, lead.id)} current={lead.legalForm} />
                 </div>
               </details>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                Conversations <span className="text-sm font-normal text-muted-foreground">({conversations.length})</span>
+                {conversations.some((c) => c.unread) ? <span className="size-2 rounded-full bg-primary" aria-label="Unread conversation" /> : null}
+              </CardTitle>
+              <CardDescription>Inbox replies from this lead (simulated in demo mode).</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-2 text-sm">
+              {conversations.length === 0 ? (
+                <p className="text-muted-foreground">No replies yet.</p>
+              ) : (
+                <ul className="divide-y">
+                  {conversations.map((c) => (
+                    <li key={c.id} className="grid gap-0.5 py-2">
+                      <Link href={`/inbox/${c.id}`} className={c.unread ? "font-semibold hover:underline" : "font-medium hover:underline"}>
+                        {c.email} · {c.subject}
+                      </Link>
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <ConversationStatusBadge status={c.status} /> <CategoryBadge category={c.classification} /> latest {formatDateTime(c.lastInboundAt ?? c.lastMessageAt)}
+                        {c.unread ? " · unread" : ""}
+                      </span>
+                      {c.lastPreview ? <span className="truncate text-xs">{c.lastPreview}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </CardContent>
           </Card>
 

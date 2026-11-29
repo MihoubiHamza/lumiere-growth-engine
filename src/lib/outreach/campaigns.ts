@@ -26,6 +26,7 @@ export async function outreachEvent(
     messageId?: string | null;
     enrollmentId?: string | null;
     businessId?: string | null;
+    conversationId?: string | null;
     actorId?: string | null;
     simulated?: boolean;
     provider?: string | null;
@@ -40,6 +41,7 @@ export async function outreachEvent(
       messageId: e.messageId ?? null,
       enrollmentId: e.enrollmentId ?? null,
       businessId: e.businessId ?? null,
+      conversationId: e.conversationId ?? null,
       actorId: e.actorId ?? null,
       simulated: e.simulated ?? true,
       provider: e.provider ?? null,

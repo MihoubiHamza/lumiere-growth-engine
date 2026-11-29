@@ -160,21 +160,52 @@ test("the kill switch and campaign status stop a send; releasing both allows a s
   await page.goto(messageUrl);
   await page.getByRole("button", { name: "Send (simulated)" }).click();
   await expect(page.getByText("Sent (simulated: nothing left this computer)")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Simulate replied" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Simulate a reply" })).toBeVisible();
 
   // The follow-up is drafted automatically but still waits for approval.
   await page.goto("/outreach/queue");
   await expect(page.getByText(/Mersey Mane/).first()).toBeVisible();
 });
 
-test("a simulated reply stops the sequence and cancels the pending follow-up", async ({ page }) => {
+test("a simulated reply lands in the inbox, stops the sequence, and is classified by hand", async ({ page }) => {
   await login(page);
   await page.goto(messageUrl);
-  await page.getByRole("button", { name: "Simulate replied" }).click();
-  await status(page, "Simulated event recorded.");
+  await page.getByLabel("Example reply").selectOption("INTERESTED");
+  await page.getByRole("button", { name: "Simulate a reply" }).click();
 
+  // The reply opens as a conversation, clearly labelled simulated, next to our simulated message.
+  await expect(page).toHaveURL(/\/inbox\/c[a-z0-9]{20,}$/);
+  const conversationUrl = page.url();
+  await expect(page.getByRole("heading", { name: /Mersey Mane/ })).toBeVisible();
+  await expect(page.getByText("Simulated reply · not really received")).toBeVisible();
+  await expect(page.getByText("Simulated send · not really sent").first()).toBeVisible();
+  await expect(page.getByText(/reply hold/).first()).toBeVisible();
+
+  // Classify: Interested moves the lead, and suggests (but doesn't create) a task.
+  await page.getByLabel("Category").selectOption("INTERESTED");
+  await page.getByRole("button", { name: "Save classification" }).click();
+  await expect(page.getByText(/Suggested: Follow up with the interested salon/)).toBeVisible();
+  await page.getByRole("button", { name: "Create task" }).click();
+  await status(page, "Task created.");
+
+  // An unsent draft: saved, never sent.
+  await page.getByLabel("New draft").fill("Thanks for your reply. Would Tuesday at 10:00 suit you for a short call?");
+  await page.getByRole("button", { name: "Save as draft" }).click();
+  await expect(page.getByText(/Draft · unsent/)).toBeVisible();
+
+  // The pending follow-up was cancelled by the reply hold.
   await page.goto(`${campaignUrl}?tab=messages`);
   await expect(page.getByText("Cancelled").first()).toBeVisible();
+
+  // The inbox, the lead and the task list all show it.
+  await page.goto("/inbox?view=interested");
+  await expect(page.getByRole("link", { name: /Mersey Mane/ })).toBeVisible();
+  await page.goto("/reminders");
+  await expect(page.getByText("Follow up with the interested salon: offer a short demo call")).toBeVisible();
+  await page.goto(conversationUrl);
+  await page.getByRole("link", { name: "Mersey Mane", exact: true }).click();
+  await expect(page.getByText(/Conversations/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /hello@merseymane\.example/ })).toBeVisible();
 });
 
 test("the public unsubscribe link needs a click, then suppresses the address everywhere", async ({ page, browser }) => {
@@ -196,5 +227,6 @@ test("the public unsubscribe link needs a click, then suppresses the address eve
   await expect(page.getByText("hello@merseymane.example", { exact: true })).toHaveCount(2);
   await expect(page.getByText("Replied: outreach on hold").first()).toBeVisible();
   await expect(page.getByText("Unsubscribed", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Lift reply hold" })).toHaveCount(2); // email and business holds
+  // Mersey Mane's address hold can be lifted; its unsubscribe can't (it has no lift form).
+  await expect(page.getByLabel("Why lift the block on hello@merseymane.example")).toHaveCount(1);
 });

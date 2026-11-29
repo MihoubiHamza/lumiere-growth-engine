@@ -1,5 +1,111 @@
 # Changelog
 
+## 2026-11-29 — Phase 4 hardening (acceptance audit fixes; nothing is sent or received)
+
+**What** (the 11 audit issues)
+1. **Stale classification.** A message arriving after a classification marks it stale. The conversation leaves its category view, joins a new **Needs review** view, and shows "New message since classified" until classified again.
+2. **Opted-out people are never shown as prospects.**
+   - Unsubscribed, complaint and do-not-contact (address or lead) count as opted out in every view, including an unsubscribe through the email link.
+   - Classifying an opted-out person as anything else keeps the suppression, keeps the conversation Closed with no suggestion, and refuses follow-up tasks.
+   - The workspace and the composer show a clear "opted out" warning.
+3. **Merged leads.**
+   - Matching follows merges, so a reply to a message sent before a merge is filed under the surviving lead, which gets the hold. The timeline still shows the earlier messages.
+   - Merging moves conversations, or folds them into the survivor's conversation for the same address: messages, drafts, notes and tasks move, and the old conversation is kept, archived, as a pointer.
+   - Business-level holds and blocks carry over to the survivor (audited).
+4. **Message-ID duplicates under concurrency.** A normalised key (no brackets, lower-case) with a unique (provider, key) index: simultaneous deliveries store one message.
+5. **Reclassification.**
+   - Leaving Not interested brings the lead back from Lost (to Interested, or Replied).
+   - Not interested and Unsubscribe cancel the conversation's open follow-up tasks (audited, with the count reported).
+6. **Manual linking.**
+   - A contact must have the sender's address, or the link is made without a contact.
+   - Unknown senders can be linked through a lead search (your decision). The audit records whether the lead was a suggested candidate.
+   - Notes written while unmatched move to the lead.
+7. **Simulated replies always reach the inbox.** The delivery-event shortcut refuses REPLIED, in both the action and the library. The provider-event path (a future webhook) is unchanged.
+8. **Message-ID variants** (`<x@y>` vs `X@Y`) are the same message (fix 4).
+9. **Future received times** (beyond 5 minutes of clock skew) are refused.
+10. **Status vs opt-out.** "Needs reply" can't be set on an opted-out conversation.
+11. **UI cleanups.**
+    - Unmatched conversations take notes.
+    - The Calls placeholder shows "Later / not scheduled" instead of "P4".
+    - The dashboard says "Upcoming tasks".
+
+**Migration** `20261129100000_phase4_hardening`
+- Additive: `Conversation.classificationStale`, `Conversation.mergedIntoId`, `InboundMessage.messageRefKey` (backfilled, unique per provider), and `Note.businessId` made optional.
+- The inbound-message guard trigger now also freezes the key and lets a message move between conversations (merges only); content stays frozen.
+- Applied to the dev database; the schema has no drift.
+
+**Found while testing**
+- The "opted out" exclusion first used `NOT (… OR …)` over nullable columns, which silently dropped unclassified conversations from "Needs reply" (SQL NULL logic). It is now written NULL-safely, with a unit test.
+- Two browser-test fixes, with no assertion removed:
+  - a note selector matched "Classification note" too, so it now matches the label exactly;
+  - the conversation-URL check also matched `/inbox/simulate` before the redirect (a race), so it now requires a conversation id.
+- Under heavy CPU load (another program), the login test once timed out waiting for the deliberately slow password check, and one integration test failed once. Both passed in every later run (the integration test 8 times in a row on its own).
+
+**Tests**
+- 196 unit + 131 integration (327), up from 310: `tests/integration/inbox-hardening.test.ts` (16, one block per issue) and 1 unit test.
+- Two Phase 3 tests now send replies through the provider-event path instead of the simulated shortcut.
+- Mutation checks: undoing the staleness flag, the merge resolution or the opted-out task block each made the matching test fail.
+- 27 browser tests: added a signed-out server-action POST, linking an unknown sender by search, a note before linking, and the Calls placeholder.
+
+**Not done (on purpose)**
+- No live provider, webhook, mailbox, sending, AI or real data.
+- Nothing committed or pushed.
+
+## 2026-11-29 — Phase 4: reply inbox (demo mode; nothing is sent or received)
+
+**What**
+- **Inbox** (`/inbox`):
+  - views All, Unread, Needs reply, Interested, Questions, Objections, Not interested, Unsubscribed, Unmatched, Archived, with counts;
+  - search over business, address, subject and text; a campaign filter; sorting by newest, oldest or business;
+  - an unread badge in the nav.
+- **Conversation workspace** (`/inbox/[id]`):
+  - one timeline of our simulated messages (campaign, step, link to the message), the simulated replies, notes and events;
+  - lead and contact details, current outreach blocks, recent CRM activity;
+  - read/unread, archive/reopen, status (New, Needs reply, Waiting, Closed).
+- **Manual classification** (no AI), each with a fixed effect:
+  - Interested: the lead moves to Interested; a task is suggested.
+  - Question: needs a reply.
+  - Objection: the objection is required and recorded.
+  - Not interested: every follow-up stops and the lead moves to Lost (not an unsubscribe).
+  - Unsubscribe: the existing permanent suppression and global stop.
+  - Out of office: waiting; nothing is sent.
+  - Other: left for review.
+  - Classification never lifts a reply hold or suppression.
+- **Inbound abstraction:** `InboundProvider` (parse + signature hook) and `FakeInboundProvider` only, with fictional replies for each category.
+  - "Simulate a reply" on sent campaign messages replaces the old content-free "Simulate replied" button.
+  - `/inbox/simulate` simulates any sender, with optional references.
+- **Idempotent ingestion** (`ingestInbound`):
+  - a unique (provider, provider message id), and the same Message-ID treated as a duplicate;
+  - concurrent deliveries store one message; a per-address advisory lock.
+- **Matching:** our sent message's reference, then thread, then exact address, each only if it agrees with the sender.
+  - Unknown or ambiguous senders go to Unmatched with candidates (exact address or the business's own domain). Manual linking is audited.
+  - Never by name, no contacts created, no merges.
+- **Reply holds:** a matched reply reuses the Phase 3 hold (address and lead), stops every campaign and moves the lead to Replied. An ambiguous address is held at address level.
+- **Drafts:** plain-text, unsent, editable, copyable, discardable. There is no send path.
+- **Tasks:** the reminders gained a priority and an optional conversation. `/reminders` is now "Tasks" (overdue, next 7 days, later, completed; edit, done, cancel).
+- **Lead page:** a Conversations card (count, latest reply, status, classification, unread).
+- **Outbound messages** now carry a stable Message-ID (`<lge-msg-…@outreach.lumiere-growth.invalid>`) so replies can reference them.
+- **Shared helpers:** `applyReplyHold`, `applyUnsubscribe` and `moveToStage`, used by both outreach and the inbox.
+- **Docs:** `docs/roadmap.md` (new), decision 0005, README, CLAUDE.md.
+
+**Migration** `20261128235000_phase4_inbox`
+- Additive: new tables `Conversation`, `InboundMessage`, `ReplyDraft`; nullable columns on `Reminder`, `Note`, `OutreachEvent`; new enum values.
+- A trigger keeps inbound messages unchangeable (only the classification can be set) and undeletable.
+- Applied to the dev database; the schema has no drift.
+
+**Why**
+- Phase 4 as requested: one workspace connecting CRM leads, campaigns and replies, without any real mailbox or provider.
+
+**Tests**
+- 195 unit + 115 integration (310), up from 279.
+  - 7 unit tests: references, the fake inbound provider, views and query parsing, contact-name rule.
+  - 24 integration tests: ingestion, duplicates and races, every matching path, every category and its effect, holds across campaigns, linking, views/search/order/read/archive, timeline, drafts, tasks, the append-only trigger, no sending.
+- 25 browser tests: a new inbox spec (sign-in required, unknown and ambiguous senders, manual linking, duplicate delivery, views/search/read/archive), and the outreach spec now runs the reply → classify → task → draft flow.
+
+**Not done (on purpose)**
+- No live inbound or outbound provider, no webhook, no mailbox credentials, no sending of replies, no AI, no real data (gate closed, kill switch engaged).
+- Nothing committed or pushed.
+
 ## 2026-11-28 — Phase 3 hardening (acceptance audit fixes; nothing is sent)
 
 **What** (the 12 audit issues)

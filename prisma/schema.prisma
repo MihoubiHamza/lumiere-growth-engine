@@ -203,6 +203,7 @@ model Business {
   outreachEvents      OutreachEvent[]
   outreachReviews     ContactEligibilityReview[]
   suppressions        SuppressionEntry[]
+  conversations       Conversation[]
   reminders      Reminder[]
   stageChanges   StageChange[]
   duplicatesA    DuplicateCandidate[] @relation("DuplicateA")
@@ -259,6 +260,7 @@ model Contact {
   outreachEnrollments CampaignEnrollment[]
   outreachMessages    OutreachMessage[]
   outreachReviews     ContactEligibilityReview[]
+  conversations       Conversation[]
 
   @@unique([businessId, type, normalizedValue])
   @@index([normalizedValue])
@@ -371,15 +373,20 @@ model StageChange {
 
 model Note {
   id         String   @id @default(cuid())
-  businessId String
-  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  // Null only for a note on an inbox conversation not yet linked to a lead.
+  businessId String?
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: Cascade)
   authorId   String
   author     User     @relation(fields: [authorId], references: [id])
   body       String
+  // Set for an internal note written in an inbox conversation.
+  conversationId String?
+  conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
   @@index([businessId, createdAt])
+  @@index([conversationId])
 }
 
 enum ActivityType {
@@ -406,6 +413,8 @@ enum ActivityType {
   OUTREACH_SENT
   OUTREACH_REPLY
   OUTREACH_STOPPED
+  CONVERSATION_CLASSIFIED
+  CONVERSATION_LINKED
 }
 
 model Activity {
@@ -437,6 +446,10 @@ model Reminder {
   notes         String?
   dueAt         DateTime
   status        ReminderStatus @default(OPEN)
+  priority      TaskPriority   @default(NORMAL)
+  // Set when the task came from an inbox conversation.
+  conversationId String?
+  conversation   Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   dueNotifiedAt DateTime?
   completedAt   DateTime?
   createdById   String
@@ -446,6 +459,7 @@ model Reminder {
 
   @@index([status, dueAt])
   @@index([businessId])
+  @@index([conversationId])
 }
 
 // ───────────────────────────── Imports ─────────────────────────────
@@ -750,6 +764,7 @@ model Campaign {
   enrollments CampaignEnrollment[]
   messages    OutreachMessage[]
   events      OutreachEvent[]
+  conversations Conversation[]
 
   @@index([status])
 }
@@ -895,6 +910,7 @@ model OutreachMessage {
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
+  inboundReplies InboundMessage[]
   events OutreachEvent[]
 
   // One message per recipient per step.
@@ -921,6 +937,9 @@ enum OutreachEventType {
   STOPPED
   CAMPAIGN_STATUS
   APPROVAL_REVOKED
+  INBOUND_RECEIVED
+  CLASSIFIED
+  CONVERSATION_LINKED
 }
 
 // Append-only outreach history (a database trigger rejects UPDATE/DELETE).
@@ -936,6 +955,8 @@ model OutreachEvent {
   enrollment   CampaignEnrollment? @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
   businessId   String?
   business     Business?           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  conversationId String?
+  conversation   Conversation?     @relation(fields: [conversationId], references: [id], onDelete: Restrict)
   simulated    Boolean             @default(true)
   provider     String?
   summary      String
@@ -946,4 +967,157 @@ model OutreachEvent {
   @@index([campaignId, occurredAt])
   @@index([messageId])
   @@index([businessId])
+  @@index([conversationId])
+}
+
+// ─────────────────────────── Inbox (Phase 4) ───────────────────────────
+// Fictional/demo mode: every inbound message comes from the fake inbound
+// provider and is labelled simulated. No mailbox, no webhook, no sending.
+// Contact and business data are not copied: conversations point at them.
+
+enum ConversationStatus {
+  // Not yet reviewed.
+  NEW
+  NEEDS_REPLY
+  // Waiting for the prospect (for example out of office).
+  WAITING
+  CLOSED
+}
+
+enum ReplyCategory {
+  INTERESTED
+  QUESTION
+  OBJECTION
+  NOT_INTERESTED
+  UNSUBSCRIBE
+  OUT_OF_OFFICE
+  OTHER
+}
+
+enum MatchMethod {
+  // A reference to one of our sent messages (checked against the sender).
+  REFERENCE
+  // A thread or conversation reference already in the inbox.
+  THREAD
+  // Exact, normalised sender address.
+  EMAIL
+  // Linked by the owner (audited).
+  MANUAL
+  // Not matched: unknown sender, several possible leads, or a conflicting reference.
+  NONE
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+enum DraftStatus {
+  DRAFT
+  DISCARDED
+}
+
+model Conversation {
+  id                 String              @id @default(cuid())
+  // Null while unmatched: the sender couldn't be tied to exactly one lead.
+  businessId         String?
+  business           Business?           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  contactId          String?
+  contact            Contact?            @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  // The prospect's address (trimmed, lower-case).
+  email              String
+  subject            String
+  // The campaign the conversation came from, when known.
+  campaignId         String?
+  campaign           Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  status             ConversationStatus  @default(NEW)
+  classification     ReplyCategory?
+  // Objection, reason for not being interested, out-of-office details…
+  classificationNote String?
+  classifiedAt       DateTime?
+  classifiedById     String?
+  // A message arrived after the classification: it needs another look.
+  classificationStale Boolean            @default(false)
+  // Set when leads were merged and this conversation was folded into the survivor's.
+  mergedIntoId       String?
+  suggestedAction    String?
+  unread             Boolean             @default(true)
+  archivedAt         DateTime?
+  lastMessageAt      DateTime
+  lastInboundAt      DateTime?
+  lastPreview        String              @default("")
+  // Why it is unmatched (unknown sender, several leads, conflicting reference).
+  unmatchedReason    String?
+  simulated          Boolean             @default(true)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  messages InboundMessage[]
+  drafts   ReplyDraft[]
+  notes    Note[]
+  tasks    Reminder[]
+  events   OutreachEvent[]
+
+  // One conversation per lead and address.
+  @@unique([businessId, email])
+  @@index([archivedAt, lastMessageAt])
+  @@index([email])
+  @@index([classification])
+  @@index([status])
+}
+
+// Incoming messages. A database trigger keeps them unchangeable (only the
+// classification can be set) and blocks deletion.
+model InboundMessage {
+  id                String           @id @default(cuid())
+  conversationId    String
+  conversation      Conversation     @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  provider          String
+  // The provider's own id: duplicates of the same message are ignored.
+  providerMessageId String
+  // RFC 5322 Message-ID, In-Reply-To and a thread id, when the provider gives them.
+  messageRef        String?
+  // messageRef without angle brackets, lower-case: duplicates are found on this.
+  messageRefKey     String?
+  inReplyTo         String?
+  threadRef         String?
+  fromEmail         String
+  toEmail           String
+  subject           String
+  body              String
+  receivedAt        DateTime
+  simulated         Boolean          @default(true)
+  matchMethod       MatchMethod
+  matchDetail       String?
+  relatedMessageId  String?
+  relatedMessage    OutreachMessage? @relation(fields: [relatedMessageId], references: [id], onDelete: Restrict)
+  classification    ReplyCategory?
+  createdAt         DateTime         @default(now())
+
+  drafts ReplyDraft[]
+
+  @@unique([provider, providerMessageId])
+  @@unique([provider, messageRefKey])
+  @@index([conversationId, receivedAt])
+  @@index([messageRef])
+  @@index([threadRef])
+}
+
+// An internal, unsent reply. There is no sending path for drafts.
+model ReplyDraft {
+  id             String          @id @default(cuid())
+  conversationId String
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  inReplyToId    String?
+  inReplyTo      InboundMessage? @relation(fields: [inReplyToId], references: [id], onDelete: Restrict)
+  subject        String
+  body           String
+  status         DraftStatus     @default(DRAFT)
+  createdById    String
+  discardedAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([conversationId, status])
 }

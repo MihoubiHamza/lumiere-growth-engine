@@ -7,6 +7,7 @@ Next.js 16 has breaking changes: read `AGENTS.md` and `node_modules/next/dist/do
 
 - No real emails, no live email provider, no automated outreach. Outreach uses `FakeEmailProvider` only; every send is a manual click on an approved message, and the worker never sends.
 - Outreach safeguards stay default-closed: the kill switch is engaged when no setting exists; a missing or unreviewed policy blocks; REAL records are blocked; a LIVE policy can't be marked reviewed; suppression beats eligibility. Eligibility never reads the score.
+- Inbox (Phase 4): `FakeInboundProvider` only. No webhook route, no mailbox credentials, no sending of replies (drafts have no send path). Ingestion stays idempotent; matching never uses business names, never creates contacts and never merges leads. Classification never lifts a reply hold or suppression, and opted-out recipients are never shown as prospects. Matching follows lead merges. The `InboundMessage` guard trigger stays (content frozen; only classification, or the conversation on a merge, may change).
 - No open-tracking pixels or HTML email. The `OutreachEvent` append-only trigger and the `SuppressionEntry` guard trigger stay.
 - Every send goes through `assertProviderAllowed()` and the atomic APPROVED → SENDING claim in `sendMessageSimulated()`. The footer is built by the server (`composeText`), never stored in the editable body. Reviews answer one condition each; Unknown legal form is never Allow.
 - No external AI API calls. Scoring is `DeterministicScorer` (`src/lib/leads/scoring.ts`).

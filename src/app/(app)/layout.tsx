@@ -10,12 +10,13 @@ import { logoutAction } from "@/app/login/actions";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const user = await requireUser();
-  const [dupes, due, toReview] = await Promise.all([
+  const [dupes, due, toReview, unread] = await Promise.all([
     prisma.duplicateCandidate.count({ where: { status: DuplicateStatus.PENDING } }),
     prisma.reminder.count({ where: { status: ReminderStatus.OPEN, dueAt: { lte: new Date() } } }),
     prisma.outreachMessage.count({ where: { status: MessageStatus.DRAFT, campaign: { status: { not: "ARCHIVED" } } } }),
+    prisma.conversation.count({ where: { unread: true, archivedAt: null } }),
   ]);
-  const badges = { "/duplicates": dupes, "/reminders": due, "/outreach/queue": toReview };
+  const badges = { "/duplicates": dupes, "/reminders": due, "/outreach/queue": toReview, "/inbox": unread };
 
   return (
     <div className="flex min-h-screen">

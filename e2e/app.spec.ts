@@ -42,7 +42,7 @@ test("overview shows the seeded fictional data", async ({ page }) => {
   const total = page.getByRole("link", { name: /Total leads/ });
   await expect(total).toContainText("25");
   await expect(page.getByText("Pipeline", { exact: true })).toBeVisible();
-  await expect(page.getByText("Upcoming reminders")).toBeVisible();
+  await expect(page.getByText("Upcoming tasks")).toBeVisible();
 });
 
 test("search, filter and open a lead, then move it through the pipeline with a note and reminder", async ({ page }) => {

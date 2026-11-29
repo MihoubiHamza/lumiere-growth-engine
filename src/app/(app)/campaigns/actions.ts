@@ -272,7 +272,8 @@ export async function simulateEventAction(_prev: ActionState, fd: FormData): Pro
   try {
     await simulateEvent(prisma, {
       messageId: id(fd, "messageId"),
-      type: z.enum(["DELIVERED", "BOUNCED", "REPLIED", "UNSUBSCRIBED", "COMPLAINED"]).parse(fd.get("type")),
+      // Replies go through the inbox ("Simulate a reply"), so they always get a conversation.
+      type: z.enum(["DELIVERED", "BOUNCED", "UNSUBSCRIBED", "COMPLAINED"], { message: "Simulate replies with the reply form, so they reach the inbox." }).parse(fd.get("type")),
       detail: s(fd, "detail") || undefined,
       actorId: user.id,
     });

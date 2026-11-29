@@ -13,15 +13,15 @@ import {
   refreshDrafts,
   releaseStaleSends,
   returnFailedToDraft,
+  handleProviderEvent,
   sendMessageSimulated,
-  simulateEvent,
   STALE_SEND_MS,
   unsubscribeByMessage,
   updateSenderIdentity,
 } from "@/lib/outreach/messages";
 import { SAMPLE_STEPS } from "@/lib/outreach/personalize";
 import { CONSERVATIVE_DEFAULT_RULES, getPolicy, savePolicy, type PolicyRules } from "@/lib/outreach/policy";
-import { FakeEmailProvider, SendingDisabled, type EmailProvider } from "@/lib/outreach/provider";
+import { FakeEmailProvider, SendingDisabled, type EmailProvider, getEmailProvider } from "@/lib/outreach/provider";
 import { setKillSwitch, setSenderIdentity } from "@/lib/outreach/settings";
 import { addSuppression, findSuppressions, liftSuppression } from "@/lib/outreach/suppression";
 import { lead, makeUser, resetDb } from "./helpers";
@@ -175,7 +175,8 @@ describe("issue 3: a reply is a global hold", () => {
     });
 
     await sendMessageSimulated(prisma, { messageId: m.id, actorId });
-    await simulateEvent(prisma, { messageId: m.id, type: "REPLIED", detail: "Interested, call me", actorId });
+    const sentMsg = await prisma.outreachMessage.findUniqueOrThrow({ where: { id: m.id } });
+    await handleProviderEvent(prisma, getEmailProvider().simulate(sentMsg.providerMessageId!, "REPLIED", "Interested, call me"), actorId);
 
     expect(await prisma.campaignEnrollment.findMany({ where: { businessId: business.id }, select: { status: true } })).toEqual([{ status: "STOPPED" }, { status: "STOPPED" }, { status: "STOPPED" }]);
     expect(await findSuppressions(prisma, { email: "bookings@alphahair.example", businessId: business.id })).toHaveLength(1); // the business hold

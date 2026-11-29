@@ -113,7 +113,7 @@ export default async function OverviewPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Upcoming reminders</CardTitle>
+            <CardTitle>Upcoming tasks</CardTitle>
           </CardHeader>
           <CardContent>
             {reminders.length ? (

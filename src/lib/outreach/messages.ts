@@ -21,6 +21,12 @@ import { addSuppression, findSuppressions, normalizeSuppressionValue } from "./s
 import { getSenderIdentity, killSwitchEngaged, setSenderIdentity, type SenderIdentity } from "./settings";
 
 const DAY = 86_400_000;
+
+/** The Message-ID our outgoing messages carry, so a reply's In-Reply-To can point back at them. */
+export const OUTBOUND_REF_DOMAIN = "outreach.lumiere-growth.invalid";
+export function outboundMessageRef(idempotencyKey: string) {
+  return `<${idempotencyKey}@${OUTBOUND_REF_DOMAIN}>`;
+}
 /** A send claim older than this is treated as interrupted (outcome unknown). */
 export const STALE_SEND_MS = 5 * 60_000;
 
@@ -442,7 +448,11 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
       replyTo: sender.replyTo,
       subject: m.subject,
       text: composeText(m.body, sender, m.id),
-      headers: { "List-Unsubscribe": `<${unsubscribeUrl(m.id)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+      headers: {
+        "Message-ID": outboundMessageRef(m.idempotencyKey ?? `lge-msg-${m.id}`),
+        "List-Unsubscribe": `<${unsubscribeUrl(m.id)}>`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
       dataOrigin,
       idempotencyKey: m.idempotencyKey ?? `lge-msg-${m.id}`,
     });
@@ -493,6 +503,9 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
 export async function simulateEvent(db: Db, args: { messageId: string; type: ProviderEventType; detail?: string; actorId: string }) {
   const m = await db.outreachMessage.findUniqueOrThrow({ where: { id: args.messageId } });
   if (m.status !== "SENT" || !m.providerMessageId) throw new OutreachError("Only sent messages can receive events.");
+  // A simulated reply must have content and a conversation: it goes through the inbox
+  // ("Simulate a reply"), never through this delivery-event shortcut.
+  if (args.type === "REPLIED") throw new OutreachError("Simulate replies with the reply form, so they reach the inbox.");
   const provider = getEmailProvider();
   return handleProviderEvent(db, provider.simulate(m.providerMessageId, args.type, args.detail), args.actorId);
 }
@@ -536,11 +549,7 @@ export async function handleProviderEvent(db: Db, ev: ProviderEvent, actorId: st
     if (ev.type === "BOUNCED") await addSuppression(tx, { kind: "EMAIL", value: m.toEmail, reason: "BOUNCED", source: `${ev.provider} bounce${label}`, businessId: m.businessId, actorId });
     if (ev.type === "UNSUBSCRIBED") await addSuppression(tx, { kind: "EMAIL", value: m.toEmail, reason: "UNSUBSCRIBED", source, businessId: m.businessId, actorId });
     if (ev.type === "COMPLAINED") await addSuppression(tx, { kind: "EMAIL", value: m.toEmail, reason: "COMPLAINT", source, businessId: m.businessId, actorId });
-    if (ev.type === "REPLIED") {
-      const note = "Replied: outreach on hold until you lift it";
-      await addSuppression(tx, { kind: "EMAIL", value: m.toEmail, reason: "REPLIED", source, note, businessId: m.businessId, actorId });
-      await addSuppression(tx, { kind: "BUSINESS", value: m.businessId, reason: "REPLIED", source, note, actorId });
-    }
+    if (ev.type === "REPLIED") await placeReplyHold(tx, { email: m.toEmail, businessId: m.businessId, source, actorId });
     if (why) {
       const stopped = await stopAllOutreachFor(tx, {
         email: m.toEmail,
@@ -582,22 +591,101 @@ export async function handleProviderEvent(db: Db, ev: ProviderEvent, actorId: st
 export async function unsubscribeByMessage(db: Db, messageId: string) {
   const m = await db.outreachMessage.findUnique({ where: { id: messageId } });
   if (!m) return null;
-  const email = normalizeSuppressionValue("EMAIL", m.toEmail) ?? m.toEmail;
-  const already = await db.suppressionEntry.findFirst({ where: { kind: "EMAIL", value: email, reason: "UNSUBSCRIBED", liftedAt: null } });
   await db.$transaction(async (tx) => {
-    if (!already) {
-      await addSuppression(tx, { kind: "EMAIL", value: m.toEmail, reason: "UNSUBSCRIBED", source: "unsubscribe link", businessId: m.businessId, actorId: null });
-      await outreachEvent(tx, { type: "UNSUBSCRIBED", summary: "Unsubscribed via the link in the email", campaignId: m.campaignId, messageId: m.id, enrollmentId: m.enrollmentId, businessId: m.businessId, simulated: false, provider: "unsubscribe-link" });
-    }
-    const stopped = await stopAllOutreachFor(tx, { email: m.toEmail, businessId: m.businessId, enrollmentId: m.enrollmentId, why: "Unsubscribed", actorId: null, simulated: false });
-    if (!already || stopped) {
-      await tx.activity.create({ data: { businessId: m.businessId, type: ActivityType.OUTREACH_STOPPED, summary: `Unsubscribed via email link — outreach stopped (${stopped} sequence(s))` } });
+    const r = await applyUnsubscribe(tx, {
+      email: m.toEmail,
+      businessId: m.businessId,
+      enrollmentId: m.enrollmentId,
+      source: "unsubscribe link",
+      simulated: false,
+      actorId: null,
+      event: { summary: "Unsubscribed via the link in the email", campaignId: m.campaignId, messageId: m.id, provider: "unsubscribe-link" },
+    });
+    if (!r.already || r.stopped) {
+      await tx.activity.create({ data: { businessId: m.businessId, type: ActivityType.OUTREACH_STOPPED, summary: `Unsubscribed via email link — outreach stopped (${r.stopped} sequence(s))` } });
     }
   });
-  const b = await db.business.findUniqueOrThrow({ where: { id: m.businessId } });
-  if (b.stage !== "SUPPRESSED") {
-    await db.business.update({ where: { id: b.id }, data: { stage: "SUPPRESSED", stageChangedAt: new Date() } });
-    await db.stageChange.create({ data: { businessId: b.id, fromStage: b.stage, toStage: "SUPPRESSED", reason: "Unsubscribed via email link" } });
-  }
+  await moveToStage(db, m.businessId, "SUPPRESSED", null, "Unsubscribed via email link");
   return m;
+}
+
+// ─── Shared by the outreach engine and the inbox ────────────────────────
+
+/**
+ * A reply puts the address (and the business, when known) on a global hold —
+ * not an unsubscribe — and stops every active campaign writing to them. Only the
+ * owner can lift a hold (liftSuppression, audited). Idempotent.
+ */
+export async function applyReplyHold(
+  tx: Db | Tx,
+  args: { email: string; businessId: string | null; enrollmentId?: string | null; source: string; simulated: boolean; actorId: string | null },
+) {
+  await placeReplyHold(tx, args);
+  return stopAllOutreachFor(tx, {
+    email: args.email,
+    businessId: args.businessId,
+    enrollmentId: args.enrollmentId,
+    why: `Replied${args.simulated ? " (simulated)" : ""}`,
+    actorId: args.actorId,
+    simulated: args.simulated,
+  });
+}
+
+async function placeReplyHold(tx: Db | Tx, args: { email: string; businessId: string | null; source: string; actorId: string | null }) {
+  const note = "Replied: outreach on hold until you lift it";
+  if (normalizeEmail(args.email)) await addSuppression(tx, { kind: "EMAIL", value: args.email, reason: "REPLIED", source: args.source, note, businessId: args.businessId, actorId: args.actorId });
+  if (args.businessId) await addSuppression(tx, { kind: "BUSINESS", value: args.businessId, reason: "REPLIED", source: args.source, note, actorId: args.actorId });
+}
+
+/**
+ * Permanent unsubscribe: suppresses the address, records the UNSUBSCRIBED event
+ * once, and always runs the global stop (every campaign, every pending message
+ * for that address or business). Idempotent.
+ */
+export async function applyUnsubscribe(
+  tx: Db | Tx,
+  args: {
+    email: string;
+    businessId: string | null;
+    enrollmentId?: string | null;
+    source: string;
+    simulated: boolean;
+    actorId: string | null;
+    event: { summary: string; campaignId?: string | null; messageId?: string | null; conversationId?: string | null; provider?: string | null };
+  },
+) {
+  const email = normalizeSuppressionValue("EMAIL", args.email);
+  if (!email) throw new OutreachError("That address isn't a valid email, so it can't be suppressed.");
+  const already = await tx.suppressionEntry.findFirst({ where: { kind: "EMAIL", value: email, reason: "UNSUBSCRIBED", liftedAt: null } });
+  if (!already) {
+    await addSuppression(tx, { kind: "EMAIL", value: email, reason: "UNSUBSCRIBED", source: args.source, businessId: args.businessId, actorId: args.actorId });
+    await outreachEvent(tx, {
+      type: "UNSUBSCRIBED",
+      summary: args.event.summary,
+      campaignId: args.event.campaignId ?? null,
+      messageId: args.event.messageId ?? null,
+      enrollmentId: args.enrollmentId ?? null,
+      businessId: args.businessId,
+      conversationId: args.event.conversationId ?? null,
+      simulated: args.simulated,
+      provider: args.event.provider ?? null,
+      actorId: args.actorId,
+    });
+  }
+  const stopped = await stopAllOutreachFor(tx, { email, businessId: args.businessId, enrollmentId: args.enrollmentId, why: "Unsubscribed", actorId: args.actorId, simulated: args.simulated });
+  return { already: Boolean(already), stopped };
+}
+
+/** Moves a lead to a pipeline stage without going backwards (SUPPRESSED always applies; nothing leaves SUPPRESSED). */
+export async function moveToStage(db: Db, businessId: string, to: PipelineStage, actorId: string | null, reason: string) {
+  const b = await db.business.findUniqueOrThrow({ where: { id: businessId } });
+  if (b.stage === to || b.stage === "SUPPRESSED") return false;
+  if (to !== "SUPPRESSED" && to !== "LOST" && STAGE_ORDER[b.stage] >= STAGE_ORDER[to]) return false;
+  if (to === "LOST" && (b.stage === "CUSTOMER_WON" || b.stage === "LOST")) return false;
+  if (actorId) await changeStage(db, b.id, to, actorId, reason);
+  else {
+    await db.business.update({ where: { id: b.id }, data: { stage: to, stageChangedAt: new Date() } });
+    await db.stageChange.create({ data: { businessId: b.id, fromStage: b.stage, toStage: to, reason } });
+  }
+  return true;
 }

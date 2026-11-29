@@ -1,7 +1,7 @@
 # Lumière Growth Engine
 
 A local sales CRM and lead-discovery tool for Lumière (AI receptionists for salons).
-**Phase 1 (CRM) and Phase 2 (lead discovery) are done. Phase 3 (outreach engine) is built in demo mode: fictional data and a fake email provider, so nothing is ever sent. Real data is locked until the legal review.**
+**Phase 1 (CRM) and Phase 2 (lead discovery) are done. Phase 3 (outreach engine) is done in demo mode, and Phase 4 (reply inbox) is built in demo mode: fictional data, a fake outbound provider and a fake inbound provider, so nothing is ever sent or received. See [`docs/roadmap.md`](docs/roadmap.md). Real data is locked until the legal review.**
 
 It is completely separate from the Lumière receptionist repository and from n8n. It runs on this computer only.
 
@@ -56,6 +56,23 @@ It is completely separate from the Lumière receptionist repository and from n8n
 - **Provider research:** `docs/providers/email-providers.md`. No provider reviewed allows unsolicited email, so none is connected.
 
 > This system is an operational safeguard, not a claim of legal compliance.
+
+### Reply inbox (Phase 4, demo mode)
+- **Inbox views:** All, Unread, Needs review, Needs reply, Interested, Questions, Objections, Not interested, Unsubscribed, Unmatched, Archived. Search, campaign filter, sorting, unread badge in the nav.
+- **Conversation workspace:**
+  - one timeline of our simulated messages (with campaign and step), the simulated replies, notes and events;
+  - lead and contact details, outreach blocks, recent CRM activity.
+  - Every simulated message is labelled "not really sent" or "not really received".
+- **Matching:** a reference to our sent message, a thread, or the exact sender address, and only if it agrees with the sender. Unknown or ambiguous senders go to Unmatched with candidates (same address or the business's own domain), and you link them by hand (audited). Never by name; no contacts created; no leads merged.
+- **Manual classification** (no AI): Interested, Question, Objection, Not interested, Unsubscribe, Out of office, Other.
+  - Each has a fixed effect: pipeline stage, needs-reply, the objection or reason recorded, stopping follow-ups, permanent suppression.
+  - Not interested is not an unsubscribe. Classification never lifts a reply hold or a suppression.
+- **Reply holds:** a matched reply puts the address and the lead on hold and stops every campaign. Only an audited lift on the Suppression list removes it.
+- **Opted-out people** (unsubscribed, complaint, do-not-contact) are never shown as prospects: they stay in Unsubscribed and Closed, with no suggestions or tasks, whatever the classification.
+- **Merged leads:** replies follow the merge to the surviving lead, and conversations, notes, tasks and holds move with it.
+- **Drafts:** plain-text, unsent replies you can edit, copy or discard. Nothing can be sent from the inbox.
+- **Tasks:** the reminders, now with priority and a link to the conversation. Overdue, next 7 days, later, completed. Created only by you.
+- **Fake inbound provider:** "Simulate a reply" on a sent campaign message, or "Simulate an incoming email" for any sender. Duplicate deliveries record nothing new. No webhook or mailbox exists.
 
 ## Safety boundaries
 
@@ -124,6 +141,13 @@ Open http://127.0.0.1:3000. After a scoring change (Phase 2 introduced scoring v
 6. Press **Send (simulated)** on the message. Step 2 is drafted for 4 days later and waits in the **Approval queue**.
 7. Press **Simulate replied**: the sequence stops and the follow-up is cancelled. The unsubscribe link in the footer opens a local confirmation page.
 
+## Trying the inbox (simulated)
+
+1. Follow "Trying outreach" up to a simulated send.
+2. On the sent message, pick an example under **Simulate a reply** and submit. The conversation opens in the inbox.
+3. Classify it (for example Interested), create the suggested task, and save a draft. The lead moves to Interested, and the pending follow-up is cancelled by the reply hold.
+4. Try **Inbox → Simulate an incoming email** with `hello@velvetvine.example`: two leads share it, so it goes to Unmatched until you link it.
+
 ## Tests
 
 ```powershell
@@ -131,8 +155,8 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **188 unit + 91 integration tests (279)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
-- `npm run test:e2e`: **21 browser tests** against a production build with its own database, the sample data and a running worker.
+- `npm test`: **196 unit + 131 integration tests (327)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm run test:e2e`: **27 browser tests** against a production build with its own database, the sample data and a running worker.
 - No test touches an external website or API: discovery tests use fictional fixtures and a local test server, and outreach tests use the fake provider.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.
 
@@ -144,6 +168,7 @@ npm run test:e2e
 | `src/lib/leads/` | Lead service (all writes), normalisation, duplicates, scoring, services vocabulary, fictional-data guard, queries |
 | `src/lib/discovery/` | OSM tags/parsing/area/sources, website fetcher and extractor, Companies House, analysis, pipeline, review/import, worker handlers, fictional fixtures |
 | `src/lib/outreach/` | Campaigns, sequences, personalisation, eligibility, policies, suppression, messages/approval, fake provider, kill switch |
+| `src/lib/inbox/` | Fake inbound provider and fixtures, idempotent ingestion and matching, conversations (views, classification, linking, notes, drafts, tasks), timeline |
 | `src/lib/real-data-gate.ts` | The two-key real-data gate |
 | `src/lib/queue.ts`, `src/worker/` | pg-boss queues and the background worker |
 | `src/lib/auth/`, `src/lib/csv/` | Auth; CSV import/export |
@@ -170,7 +195,12 @@ npm run test:e2e
   - Sending is simulated only. No provider is connected, and none reviewed allows unsolicited email.
   - Only a GB policy can be edited in Settings. Other countries have no policy, so they're blocked.
   - The unsubscribe page is local (127.0.0.1) and needs a click; there's no public RFC 8058 one-click endpoint.
-  - Simulated events come from buttons, not from a provider webhook. There's no reply inbox (Phase 4).
+  - Simulated events come from buttons, not from a provider webhook.
+- Inbox (Phase 4):
+  - Every inbound message is simulated. No mailbox, webhook or inbound provider is connected, and replies can't be sent (drafts are copied by hand).
+  - An unmatched conversation takes notes but not tasks until it is linked (tasks belong to a lead). It can't be linked to a lead that already has a conversation with the same address.
+  - Suggested candidates come from the exact address or the business's own domain only. You can also search leads by name, city or address and choose one yourself; that choice is audited.
+  - Classification is manual. Re-classifying never undoes a suppression, hold or history. Leaving Not interested brings a lead back from Lost; other stage changes stay.
   - Scheduling is shown ("due …") but nothing sends at that time: every send is a manual click.
   - Domain blocks use a short built-in public-suffix list, not the full Public Suffix List.
   - A message idempotency key exists for a future provider. Exactly-once delivery depends on that provider's own guarantee.

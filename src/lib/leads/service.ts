@@ -566,6 +566,45 @@ export async function mergeLeads(db: Db, args: { survivorId: string; loserId: st
       await tx.note.updateMany({ where: { businessId: loserId }, data: { businessId: survivorId } });
       await tx.reminder.updateMany({ where: { businessId: loserId }, data: { businessId: survivorId } });
 
+      // Inbox conversations follow the lead. If the survivor already has a
+      // conversation with the same address, the merged lead's one is folded into
+      // it (messages, drafts, notes, tasks) and kept, archived, as a pointer.
+      const loserConversations = await tx.conversation.findMany({ where: { businessId: loserId, mergedIntoId: null } });
+      for (const lc of loserConversations) {
+        const target = await tx.conversation.findFirst({ where: { businessId: survivorId, email: lc.email, mergedIntoId: null } });
+        if (!target) {
+          await tx.conversation.update({ where: { id: lc.id }, data: { businessId: survivorId } });
+          continue;
+        }
+        await tx.inboundMessage.updateMany({ where: { conversationId: lc.id }, data: { conversationId: target.id } });
+        await tx.replyDraft.updateMany({ where: { conversationId: lc.id }, data: { conversationId: target.id } });
+        await tx.note.updateMany({ where: { conversationId: lc.id }, data: { conversationId: target.id } });
+        await tx.reminder.updateMany({ where: { conversationId: lc.id }, data: { conversationId: target.id } });
+        const loserNewer = (lc.lastInboundAt?.getTime() ?? 0) > (target.lastInboundAt?.getTime() ?? 0);
+        await tx.conversation.update({
+          where: { id: target.id },
+          data: {
+            unread: target.unread || lc.unread,
+            lastMessageAt: lc.lastMessageAt > target.lastMessageAt ? lc.lastMessageAt : target.lastMessageAt,
+            ...(loserNewer ? { lastInboundAt: lc.lastInboundAt, lastPreview: lc.lastPreview } : {}),
+            // New messages joined it: the classification needs another look.
+            classificationStale: target.classification ? true : target.classificationStale,
+          },
+        });
+        await tx.conversation.update({ where: { id: lc.id }, data: { mergedIntoId: target.id, archivedAt: new Date() } });
+      }
+
+      // Holds and blocks on the merged lead keep applying to the lead it was merged into.
+      const blocks = await tx.suppressionEntry.findMany({ where: { kind: "BUSINESS", value: loserId, liftedAt: null } });
+      for (const h of blocks) {
+        const exists = await tx.suppressionEntry.findFirst({ where: { kind: "BUSINESS", value: survivorId, reason: h.reason, liftedAt: null } });
+        if (exists) continue;
+        const copy = await tx.suppressionEntry.create({
+          data: { kind: "BUSINESS", value: survivorId, reason: h.reason, source: `carried over from merged lead (${h.source})`, note: h.note, businessId: survivorId, createdById: actorId },
+        });
+        await audit(tx, { actorId, action: "suppression.add", entityType: "SuppressionEntry", entityId: copy.id, data: { kind: "BUSINESS", value: survivorId, reason: h.reason, source: "lead merge", from: h.id } });
+      }
+
       await tx.business.update({ where: { id: loserId }, data: { mergedIntoId: survivorId, archivedAt: new Date() } });
 
       const [a, z] = orderPair(survivorId, loserId);
