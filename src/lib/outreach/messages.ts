@@ -17,6 +17,7 @@ import { OutreachError, outreachEvent, stopAllOutreachFor } from "./campaigns";
 import { assessLead } from "./eligibility";
 import { checkContent, complianceFooter, publicUnsubscribeAvailable, renderTemplate, resolveVariables, senderHash, unsubscribeUrl, type MessageWarning } from "./personalize";
 import { realDataGate } from "@/lib/real-data-gate";
+import { SAFETY } from "@/lib/safety";
 import { assertProviderAllowed, getEmailProvider, manualSendProvider, type EmailProvider, type FakeEmailProvider, type ProviderEvent, type ProviderEventType } from "./provider";
 import { addSuppression, findSuppressions, lockSuppressions, normalizeSuppressionValue } from "./suppression";
 import { getSenderIdentity, killSwitchEngaged, setSenderIdentity, type SenderIdentity } from "./settings";
@@ -389,6 +390,7 @@ function listUnsubscribeHeaders(messageId: string, sender: SenderIdentity, real:
 /** How a send is described in the history. */
 function sentLabel(provider: EmailProvider) {
   if (provider.manual) return "Sent from your own mailbox (recorded)";
+  if (provider.testRecipients) return "Sent through the connected mailbox (test mode)";
   return provider.simulated ? "Sent (simulated: nothing left this computer)" : "Sent";
 }
 
@@ -440,6 +442,9 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
     if (m.campaign.status !== "ACTIVE") return await refuse(`The campaign is ${m.campaign.status.toLowerCase().replace(/_/g, " ")}, not active.`);
     if (m.enrollment.status !== "ACTIVE") return await refuse(`The recipient is ${m.enrollment.status.toLowerCase()} in this campaign.`);
     if (m.scheduledFor && m.scheduledFor > now) return await refuse(`This follow-up is scheduled for ${m.scheduledFor.toISOString().slice(0, 10)}.`);
+    if (provider.testRecipients && !SAFETY.outreachEnabled && !provider.testRecipients.includes(normalizeEmail(m.toEmail) ?? "")) {
+      return await refuse(`Test mode: the mailbox only sends to your own test addresses (Settings → Mailbox), not ${m.toEmail}.`);
+    }
     if (m.business.dataOrigin === "REAL") {
       if (provider.simulated) return await refuse("Simulated sending is for fictional and test records only.");
       if (!(await realDataGate(db)).open) return await refuse("Real data is switched off (Settings → Real data).");
@@ -737,4 +742,9 @@ async function setStageInTx(tx: Tx, b: { id: string; stage: PipelineStage }, to:
  */
 export async function recordManualSend(db: Db, args: { messageId: string; actorId: string; now?: Date }) {
   return sendMessageSimulated(db, { messageId: args.messageId, actorId: args.actorId, provider: manualSendProvider, now: args.now });
+}
+
+/** Sends an approved message through the connected mailbox (test mode: own addresses only). */
+export async function sendThroughMailbox(db: Db, args: { messageId: string; actorId: string; provider: EmailProvider; now?: Date }) {
+  return sendMessageSimulated(db, args);
 }

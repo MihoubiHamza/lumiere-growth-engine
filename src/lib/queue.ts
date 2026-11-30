@@ -7,6 +7,7 @@ export const QUEUES = {
   enrich: "discovery-enrich",
   reminders: "reminders-due-scan",
   cleanup: "auth-cleanup",
+  mailbox: "mailbox-check",
 } as const;
 
 /** Retry policy for one website/Companies House enrichment. 3 runs in total. */

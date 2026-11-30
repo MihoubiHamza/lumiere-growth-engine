@@ -15,6 +15,7 @@ import { beginTotpAction } from "./actions";
 import { ConfirmTotpForm, DisableTotpForm } from "./totp-forms";
 import { RealDataForm } from "./real-data-form";
 import { OutreachSettings } from "./outreach-settings";
+import { MailboxSettings } from "./mailbox-settings";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -127,6 +128,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
           <RealDataForm settingOn={gate.settingOn} envKeySet={gate.envKeySet} sentence={REAL_DATA_CONFIRMATION} />
         </CardContent>
       </Card>
+
+      <MailboxSettings notice={typeof sp.mailbox === "string" ? sp.mailbox : undefined} />
 
       <OutreachSettings country={policyCountry} scope={policyScope} />
 

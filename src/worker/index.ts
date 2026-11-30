@@ -1,6 +1,7 @@
 // Background worker (pg-boss on the same local PostgreSQL).
-// Jobs: due reminders (every minute), session cleanup (daily), and lead
-// discovery (collect + enrich). Nothing here sends email or calls an AI service.
+// Jobs: due reminders (every minute), session cleanup (daily), lead discovery
+// (collect + enrich) and the mailbox check (every 2 minutes: reads replies and
+// bounces). Nothing here sends email or calls an AI service.
 // Real-data discovery jobs only run while the real-data gate is open.
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
@@ -10,6 +11,7 @@ import { markDueReminders } from "@/lib/reminders";
 import { deleteExpiredSessions, deleteOldLoginAttempts } from "@/lib/auth/sessions";
 import { fixtureProviders, realProviders, type ProviderSet } from "@/lib/discovery/providers";
 import { registerDiscoveryWorkers } from "@/lib/discovery/worker";
+import { checkMailbox } from "@/lib/mail/inbound";
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -21,10 +23,18 @@ async function main() {
 
   await boss.schedule(QUEUES.reminders, "* * * * *");
   await boss.schedule(QUEUES.cleanup, "15 3 * * *");
+  // The connected mailbox: new replies and bounces every 2 minutes (only while
+  // this worker runs; nothing is checked while the computer or worker is off).
+  await boss.schedule(QUEUES.mailbox, "*/2 * * * *");
 
   await boss.work(QUEUES.reminders, async () => {
     const n = await markDueReminders(prisma);
     if (n) console.log(`[worker] ${n} reminder(s) now due`);
+  });
+  await boss.work(QUEUES.mailbox, async () => {
+    const r = await checkMailbox(prisma);
+    if (r.status === "error") console.error(`[worker] mailbox check failed: ${r.error}`);
+    else if (r.imported || r.bounces) console.log(`[worker] mailbox: ${r.imported} reply(ies), ${r.bounces} bounce(s)`);
   });
   await boss.work(QUEUES.cleanup, async () => {
     const s = await deleteExpiredSessions(prisma);

@@ -23,8 +23,11 @@ import {
   updateCampaign,
   updateStep,
 } from "@/lib/outreach/campaigns";
-import { approveMessage, draftStep, editMessage, recordManualSend, refreshDrafts, rejectMessage, returnFailedToDraft, sendMessageSimulated, simulateEvent } from "@/lib/outreach/messages";
-import { SendingDisabled } from "@/lib/outreach/provider";
+import { approveMessage, draftStep, editMessage, recordManualSend, sendThroughMailbox, refreshDrafts, rejectMessage, returnFailedToDraft, sendMessageSimulated, simulateEvent } from "@/lib/outreach/messages";
+import { ProviderRefused, SendingDisabled } from "@/lib/outreach/provider";
+import { connectedMailboxProvider } from "@/lib/mail/connector";
+import { MailboxError } from "@/lib/mail/settings";
+import { GoogleOAuthError } from "@/lib/mail/google-oauth";
 import { SAMPLE_STEPS } from "@/lib/outreach/personalize";
 import { SuppressionError } from "@/lib/outreach/suppression";
 import type { ActionState } from "@/components/forms";
@@ -39,7 +42,7 @@ function values(fd: FormData) {
 }
 
 function fail(err: unknown, fd?: FormData): ActionState {
-  if (err instanceof OutreachError || err instanceof SuppressionError || err instanceof SendingDisabled) return { error: err.message, values: fd ? values(fd) : undefined };
+  if (err instanceof OutreachError || err instanceof SuppressionError || err instanceof SendingDisabled || err instanceof ProviderRefused || err instanceof MailboxError || err instanceof GoogleOAuthError) return { error: err.message, values: fd ? values(fd) : undefined };
   if (err instanceof z.ZodError) {
     const fe: Record<string, string> = {};
     for (const i of err.issues) fe[String(i.path[0] ?? "form")] ??= i.message;
@@ -277,6 +280,19 @@ export async function manualSendAction(_prev: ActionState, fd: FormData): Promis
   }
   revalidatePath("/", "layout");
   return { ok: true, message: "Recorded as sent from your mailbox. The next follow-up is drafted with its due date." };
+}
+
+export async function mailboxSendAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  try {
+    const provider = await connectedMailboxProvider(prisma);
+    if (!provider) return { error: "Connect a mailbox first (Settings → Mailbox)." };
+    await sendThroughMailbox(prisma, { messageId: id(fd, "messageId"), actorId: user.id, provider });
+  } catch (err) {
+    return fail(err);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Sent through your mailbox (test mode). The next follow-up is drafted with its due date." };
 }
 
 export async function simulateEventAction(_prev: ActionState, fd: FormData): Promise<ActionState> {

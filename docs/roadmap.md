@@ -9,7 +9,7 @@ Every phase is built and tested on fictional data first. Real data, real email a
 | 2 | Lead discovery: OpenStreetMap extracts, website enrichment, Companies House | Done, fictional only (real-data gate closed) |
 | 3 | Outreach engine: campaigns, sequences, eligibility, suppression, approval, fake provider | Done, simulated only (decision 0004, commit `843fd18`) |
 | 4 | Reply inbox: conversations, matching, manual classification, drafts, tasks | Done, simulated only (decision 0005, commit `6ba487d`) |
-| 5 | First customer acquisition: the personal AI sales assistant (decision 0006) | In progress: Calls & Visits log done (`adcf671`). Real use for the owner and manual sending from their mailbox done. Next: email connector (send and read), one shared AI responder, then Instagram and Messenger |
+| 5 | First customer acquisition: the personal AI sales assistant (decision 0006) | In progress: Calls & Visits log done (`adcf671`). Real use for the owner and manual sending from their mailbox done. Mailbox connector (Gmail or SMTP/IMAP, test mode) done. Next: automatic sending at low volume, one shared AI responder, then Instagram and Messenger |
 | — | Payments integration | Postponed until a paying customer justifies it. Paddle is a candidate only (decision 0001) |
 | — | Analytics | Postponed |
 

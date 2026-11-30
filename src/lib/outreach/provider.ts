@@ -46,6 +46,11 @@ export interface EmailProvider {
   readonly simulated: boolean;
   /** true = the owner sent it from their own mailbox; the app only records it. */
   readonly manual?: boolean;
+  /**
+   * Set on the connected mailbox while it is in test mode: the only recipients it
+   * may send to (the owner's own addresses). Absent on every other provider.
+   */
+  readonly testRecipients?: string[];
   send(email: OutgoingEmail): Promise<SendResult>;
 }
 
@@ -107,8 +112,9 @@ export class SendingDisabled extends Error {
  * that constant can only change through a reviewed code change. Simulated sending
  * is a separate, explicitly labelled path.
  */
-export function assertProviderAllowed(provider: Pick<EmailProvider, "name" | "simulated" | "manual">) {
-  if (!provider.simulated && !provider.manual && !SAFETY.outreachEnabled) {
+export function assertProviderAllowed(provider: Pick<EmailProvider, "name" | "simulated" | "manual" | "testRecipients">) {
+  // A real mailbox is allowed in test mode only (it then sends to the owner's own addresses).
+  if (!provider.simulated && !provider.manual && !provider.testRecipients && !SAFETY.outreachEnabled) {
     throw new SendingDisabled(`Live sending is disabled (SAFETY.outreachEnabled is false): provider "${provider.name}" was refused.`);
   }
 }

@@ -30,6 +30,9 @@ test("outreach starts locked: kill switch engaged, no policy, every lead blocked
   await page.goto("/settings#outreach");
   await expect(page.getByText("Engaged: all sending is stopped.")).toBeVisible();
   await expect(page.getByText("Status: not configured")).toBeVisible();
+  // No mailbox: Gmail needs the owner's own OAuth client first; the password form is offered.
+  await expect(page.getByText(/Needs a free OAuth client from your own Google Cloud project/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save mailbox" })).toBeVisible();
   // Real records: the live policy can only be drafted while real data is off.
   await page.goto("/settings?policyCountry=GB&policyScope=LIVE#outreach");
   await expect(page.getByText("Outreach policy: GB, real records (live)")).toBeVisible();

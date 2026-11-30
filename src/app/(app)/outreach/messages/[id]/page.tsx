@@ -9,6 +9,7 @@ import { checkContent } from "@/lib/outreach/personalize";
 import type { MessageWarning, PersonalizationUse } from "@/lib/outreach/personalize";
 import { findSuppressions } from "@/lib/outreach/suppression";
 import { getSenderIdentity, killSwitchEngaged } from "@/lib/outreach/settings";
+import { getMailbox, isTestRecipient } from "@/lib/mail/settings";
 import { formatDateTime } from "@/lib/format";
 import { ActionForm } from "@/components/action-form";
 import { Field, SubmitButton } from "@/components/forms";
@@ -18,7 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { approveMessageAction, editMessageAction, manualSendAction, rejectMessageAction, returnToDraftAction, sendSimulatedAction, simulateEventAction } from "../../../campaigns/actions";
+import { approveMessageAction, editMessageAction, mailboxSendAction, manualSendAction, rejectMessageAction, returnToDraftAction, sendSimulatedAction, simulateEventAction } from "../../../campaigns/actions";
 import { simulateReplyAction } from "../../../inbox/actions";
 import { ReplyExamples } from "../../../inbox/reply-examples";
 import { FAKE_REPLIES } from "@/lib/inbox/provider";
@@ -34,11 +35,12 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
   });
   if (!m) notFound();
   const b = await prisma.business.findUniqueOrThrow({ where: { id: m.businessId } });
-  const [elig, sup, killed, sender] = await Promise.all([
+  const [elig, sup, killed, sender, mailbox] = await Promise.all([
     assessLead(prisma, { businessId: m.businessId, campaignCountry: m.campaign.countryCode, contactId: m.contactId }),
     findSuppressions(prisma, { email: m.toEmail, businessId: m.businessId }),
     killSwitchEngaged(prisma),
     getSenderIdentity(prisma),
+    getMailbox(prisma),
   ]);
   const real = b.dataOrigin === "REAL";
   const footer = messageFooter(sender, m.id, { real }).trim();
@@ -228,6 +230,18 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
                 </ActionForm>
               ) : null}
               {m.status === "REJECTED" ? <p className="text-sm">Rejected: {m.rejectReason}. Edit it to send it back for review.</p> : null}
+              {m.status === "APPROVED" && real && mailbox ? (
+                <ActionForm action={mailboxSendAction} className="grid gap-2 rounded-lg border p-3">
+                  <input type="hidden" name="messageId" value={m.id} />
+                  <p className="text-xs text-muted-foreground">
+                    Send it through your connected mailbox ({mailbox.email}). Test mode: only to your own test addresses
+                    {isTestRecipient(mailbox, m.toEmail) ? "; this recipient is one of them." : `; ${m.toEmail} is not one of them, so this will be refused.`}
+                  </p>
+                  <div>
+                    <SubmitButton>Send through my mailbox</SubmitButton>
+                  </div>
+                </ActionForm>
+              ) : null}
               {m.status === "APPROVED" && real ? (
                 <ActionForm action={manualSendAction} className="grid gap-2">
                   <input type="hidden" name="messageId" value={m.id} />

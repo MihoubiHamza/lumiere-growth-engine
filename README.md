@@ -157,6 +157,21 @@ Open http://127.0.0.1:3000. After a scoring change (Phase 2 introduced scoring v
 3. Classify it (for example Interested), create the suggested task, and save a draft. The lead moves to Interested, and the pending follow-up is cancelled by the reply hold.
 4. Try **Inbox → Simulate an incoming email** with `hello@velvetvine.example`: two leads share it, so it goes to Unmatched until you link it.
 
+## Connecting a mailbox (test mode)
+
+The app sends and reads email through one mailbox: Gmail now, or any mailbox with SMTP and IMAP later (for example `hello@yourdomain`). Switching only changes Settings → Mailbox. **Test mode:** it sends only to your own test addresses.
+
+**Gmail (Google sign-in, no password stored):**
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project (free). Configure the OAuth consent screen: External, Testing, and add your own Gmail address as a test user.
+2. Create an OAuth client ID. The redirect address must be exactly `http://127.0.0.1:3000/api/mail/google/callback` (shown in Settings). Google decides which client type accepts that address; try "Web application" first.
+3. Put the client id and secret in `.env` as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, then restart the app and the worker.
+4. Settings → Mailbox → **Connect Gmail**. Google warns that the app is unverified (it is your own app): continue. The refresh token is stored encrypted.
+5. Add your second address under **Your own test addresses**, then **Send test email**.
+
+**Own-address test of the whole flow:** switch real data on, review a live policy for the lead's country, add a real lead whose email is one of your test addresses, enrol it in an active campaign, approve the first email, and press **Send through my mailbox**. Reply to it from that address, then **Check for replies now** (or wait for the worker): the reply lands in the Inbox, the lead moves to Replied and the follow-up is cancelled.
+
+**Other mailbox:** fill in the address, password, SMTP and IMAP hosts and ports.
+
 ## Tests
 
 ```powershell
@@ -164,9 +179,9 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **231 unit + 169 integration tests (400)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm test`: **231 unit + 178 integration tests (409)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
 - `npm run test:e2e`: **33 browser tests** against a production build with its own database, the sample data and a running worker.
-- No test touches an external website or API: discovery tests use fictional fixtures and a local test server, and outreach tests use the fake provider.
+- No test touches an external website or API: discovery tests use fictional fixtures and a local test server, outreach tests use the fake provider, and mailbox tests use a fake SMTP transport, a fake IMAP inbox and a fake Google token endpoint.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.
 
 ## Project layout
@@ -206,8 +221,15 @@ npm run test:e2e
   - Only a GB policy can be edited in Settings. Other countries have no policy, so they're blocked.
   - The unsubscribe page is local (127.0.0.1) and needs a click; there's no public RFC 8058 one-click endpoint.
   - Simulated events come from buttons, not from a provider webhook.
+- Mailbox (test mode):
+  - Tested only with fakes. The real Gmail and IMAP connections are untested until you connect your mailbox.
+  - It sends only to your own test addresses; sending to prospects is a separate, later change.
+  - Replies are read every 2 minutes only while the worker runs; nothing is read while the computer or worker is off. A new mailbox starts from "now".
+  - Only replies to our emails, or mail from a lead's address, are stored. Bounce notices are recognised only when they quote our message id.
+  - Gmail in "Testing" consent mode: Google may expire the sign-in after about a week; reconnect when the mailbox check reports an error.
+  - "Reply unsubscribe" stops the sequence (every reply does) but is not yet classified automatically: classify it by hand.
 - Inbox (Phase 4):
-  - Every inbound message is simulated. No mailbox, webhook or inbound provider is connected, and replies can't be sent (drafts are copied by hand).
+  - Inbound messages are simulated unless a mailbox is connected. Replies can't be sent from the inbox yet (drafts are copied by hand).
   - An unmatched conversation takes notes but not tasks until it is linked (tasks belong to a lead). It can't be linked to a lead that already has a conversation with the same address.
   - Suggested candidates come from the exact address or the business's own domain only. You can also search leads by name, city or address and choose one yourself; that choice is audited.
   - Classification is manual. Re-classifying never undoes a suppression, hold or history. Leaving Not interested brings a lead back from Lost; other stage changes stay.

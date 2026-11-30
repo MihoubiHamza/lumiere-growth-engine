@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-11-30 — Mailbox connector (Gmail or any SMTP/IMAP mailbox), test mode
+
+**What**
+- **One provider-independent mailbox** (`src/lib/mail/`): SMTP to send, IMAP to read. Gmail connects through Google sign-in (OAuth, scope `https://mail.google.com/` for SMTP/IMAP XOAUTH2); any other mailbox with a password. Switching mailbox only changes Settings → Mailbox.
+- **Credentials** (Gmail refresh token or password) are stored encrypted with the existing AES-256-GCM key and never shown again. The OAuth flow checks a one-time state cookie. Disconnecting deletes them.
+- **Test mode** while `SAFETY.outreachEnabled` is false: the mailbox sends only to the owner's own test addresses. Both the provider and the send path refuse anyone else.
+- **Sending:** "Send through my mailbox" on an approved message to a real record, through the existing send path (every check, the Contacted stage, the dated follow-up). The From is the mailbox address; our Message-ID is kept so replies match. A "Send test email" button checks the connection.
+- **Reading:** the worker checks the inbox every 2 minutes (and "Check for replies now"):
+  - a new mailbox starts from "now": older mail is never imported;
+  - only pipeline mail is stored (a reply to our message, or mail from a lead's address); personal mail, newsletters and the mailbox's own messages are skipped;
+  - replies go through the existing ingestion: matched to the lead, reply hold, sequence stopped, lead moved to Replied;
+  - bounce notices from mailer-daemon/postmaster that quote our message suppress the address (the existing bounce rules);
+  - the cursor (UIDVALIDITY + last UID) is saved after each message; a renumbered mailbox restarts from now; it reads nothing while real data is off.
+- **Libraries** (free, open source): `nodemailer`, `imapflow`, `mailparser` (+ types). `npm audit` reports no new advisory (the existing one is Prisma's `effect`).
+
+**Why**
+- The owner wants automatic sending and receiving through the Growth Engine, starting with their own Gmail and no infrastructure cost, switchable to a custom-domain mailbox later without rebuilding.
+
+**Tests**
+- 231 unit + 178 integration (409), up from 400: encrypted storage and disconnect; the OAuth URL and token exchange (fake Google); test mode refusing other recipients in the provider and in the send path; a campaign email to the owner's own address end to end; the first check starting from now; replies filed and personal mail skipped (never stored); no double import; bounces; real data off; a renumbered mailbox; connection errors recorded.
+- Mutation checks: removing the personal-mail filter, or the two test-mode guards, makes the tests fail.
+- 33 browser tests (Settings shows the Mailbox card).
+
+**Not done**
+- Not tested against a real Gmail or IMAP server (the owner connects it). Nothing sent to prospects. No automatic sending, no AI, no Meta. Nothing purchased, no DNS change.
+- The paused autopilot schema change is still uncommitted; it goes with automatic sending.
+
 ## 2026-11-30 — Real use for the owner, manual sending from their own mailbox
 
 **What**
