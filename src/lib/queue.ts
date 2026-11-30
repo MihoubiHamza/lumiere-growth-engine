@@ -8,6 +8,7 @@ export const QUEUES = {
   reminders: "reminders-due-scan",
   cleanup: "auth-cleanup",
   mailbox: "mailbox-check",
+  autosend: "autosend-run",
 } as const;
 
 /** Retry policy for one website/Companies House enrichment. 3 runs in total. */

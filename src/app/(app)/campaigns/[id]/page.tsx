@@ -14,6 +14,7 @@ import { getPolicy } from "@/lib/outreach/policy";
 import { formatDateTime } from "@/lib/format";
 import { ScoreBadge } from "@/components/badges";
 import { CampaignStatusBadge, DecisionBadge, MessageStatusBadge, SimulatedBadge } from "@/components/outreach-badges";
+import { campaignAutoSendAction } from "../../outreach/autosend-actions";
 import { ActionForm } from "@/components/action-form";
 import { NativeSelect, SubmitButton } from "@/components/forms";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -47,7 +48,7 @@ const TAB_LABEL: Record<Tab, string> = { overview: "Overview", sequence: "Sequen
 const NEXT: Record<CampaignStatus, { to: CampaignStatus; label: string; variant?: "outline" | "destructive" }[]> = {
   DRAFT: [{ to: "READY_FOR_REVIEW", label: "Mark ready for review" }],
   READY_FOR_REVIEW: [
-    { to: "ACTIVE", label: "Activate (demo)" },
+    { to: "ACTIVE", label: "Activate" },
     { to: "DRAFT", label: "Back to draft", variant: "outline" },
   ],
   ACTIVE: [{ to: "PAUSED", label: "Pause", variant: "outline" }],
@@ -87,6 +88,13 @@ export default async function CampaignPage({ params, searchParams }: PageProps<"
               <SubmitButton variant={n.variant}>{n.label}</SubmitButton>
             </ActionForm>
           ))}
+          {!archived ? (
+            <ActionForm action={campaignAutoSendAction} className="flex items-center gap-2">
+              <input type="hidden" name="campaignId" value={c.id} />
+              <input type="hidden" name="on" value={c.autoSend ? "0" : "1"} />
+              <SubmitButton variant="outline">{c.autoSend ? `Automatic sending: on (max ${c.dailyCap}/day) · turn off` : "Send automatically when due"}</SubmitButton>
+            </ActionForm>
+          ) : null}
           <form action={duplicateCampaignAction}>
             <input type="hidden" name="campaignId" value={c.id} />
             <Button type="submit" variant="outline">

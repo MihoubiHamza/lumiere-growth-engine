@@ -6,6 +6,7 @@
 // The editable body never contains the footer. The footer (sender identity and
 // signed unsubscribe link) is built by the server from Settings every time a
 // message is previewed or sent, so an edit can't remove or replace it.
+import crypto from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { ActivityType, type PipelineStage } from "@/generated/prisma/enums";
 import type { Db, Tx } from "@/lib/db";
@@ -250,6 +251,7 @@ const clearedApproval = {
   approvalEligibility: Prisma.DbNull,
   approvedSenderHash: null,
   approvedToEmail: null,
+  approvedContentHash: null,
   sendingStartedAt: null,
 } as const;
 
@@ -302,6 +304,7 @@ export async function approveMessage(db: Db, args: { messageId: string; actorId:
         approvalEligibility: elig as unknown as Prisma.InputJsonValue,
         approvedSenderHash: senderHash(sender),
         approvedToEmail: normalizeEmail(m.toEmail),
+        approvedContentHash: approvalHash(m, senderHash(sender)),
       },
     });
     await outreachEvent(tx, { type: "APPROVED", summary: "Approved for sending", campaignId: m.campaignId, messageId: m.id, enrollmentId: m.enrollmentId, businessId: m.businessId, actorId: args.actorId, simulated: false });
@@ -311,7 +314,7 @@ export async function approveMessage(db: Db, args: { messageId: string; actorId:
 }
 
 /** Moves an approved (or claimed) message back to draft, recording why. Returns false if it wasn't in that state. */
-async function revokeApproval(db: Db | Tx, args: { messageId: string; from: "APPROVED" | "SENDING"; why: string; actorId: string | null }) {
+export async function revokeApproval(db: Db | Tx, args: { messageId: string; from: "APPROVED" | "SENDING"; why: string; actorId: string | null }) {
   const r = await db.outreachMessage.updateMany({ where: { id: args.messageId, status: args.from }, data: { status: "DRAFT", ...clearedApproval } });
   if (!r.count) return false;
   const m = await db.outreachMessage.findUniqueOrThrow({ where: { id: args.messageId } });
@@ -375,6 +378,14 @@ export async function returnFailedToDraft(db: Db, args: { messageId: string; act
   return m;
 }
 
+/** Fingerprint of exactly what was approved: any change to it voids the approval. */
+export function approvalHash(m: { subject: string; body: string; toEmail: string; campaignId: string; stepId: string }, senderFingerprint: string) {
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify([m.subject, m.body, normalizeEmail(m.toEmail), senderFingerprint, m.campaignId, m.stepId]))
+    .digest("hex");
+}
+
 /** Unsubscribe headers: the one-click link when it is reachable, otherwise a mailto to the reply-to address. */
 function listUnsubscribeHeaders(messageId: string, sender: SenderIdentity, real: boolean, idempotencyKey: string | null): Record<string, string> {
   const headers: Record<string, string> = { "Message-ID": outboundMessageRef(idempotencyKey ?? `lge-msg-${messageId}`) };
@@ -405,7 +416,7 @@ function sentLabel(provider: EmailProvider) {
  * 4. The provider is called once with a stable idempotency key. A provider error
  *    marks the message FAILED with the reason; it never stays SENDING.
  */
-export async function sendMessageSimulated(db: Db, args: { messageId: string; actorId: string; provider?: EmailProvider | FakeEmailProvider; now?: Date }) {
+export async function sendMessageSimulated(db: Db, args: { messageId: string; actorId: string; provider?: EmailProvider | FakeEmailProvider; now?: Date; auto?: boolean }) {
   const provider: EmailProvider = args.provider ?? getEmailProvider();
   const now = args.now ?? new Date();
   assertProviderAllowed(provider);
@@ -458,6 +469,10 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
     const s = await getSenderIdentity(db);
     if (!s) return await refuse("Sender identity is not set.");
     if (m.approvedSenderHash !== senderHash(s)) return await withdraw("the sender identity changed since approval");
+    // The exact approved content (subject, body, recipient, sender, step). Older approvals have no hash:
+    // they can still be sent by hand, but never automatically.
+    if (m.approvedContentHash && m.approvedContentHash !== approvalHash(m, senderHash(s))) return await withdraw("the email changed since it was approved");
+    if (args.auto && !m.approvedContentHash) return await refuse("Approved before automatic sending existed: approve it again to send it automatically.");
     sender = s;
     if ((await findSuppressions(db, { email: m.toEmail, businessId: m.businessId })).length) return await refuse("The recipient is on the suppression list.");
     const elig = await assessLead(db, { businessId: m.businessId, campaignCountry: m.campaign.countryCode, contactId: m.contactId });
@@ -499,11 +514,11 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
     // The provider accepted it, so it is recorded as sent whatever happened to the claim meanwhile.
     await tx.outreachMessage.update({
       where: { id: m.id },
-      data: { status: "SENT", sentAt: now, sendingStartedAt: null, provider: provider.name, providerMessageId: result.providerMessageId, simulated: provider.simulated },
+      data: { status: "SENT", sentAt: now, sendingStartedAt: null, provider: provider.name, providerMessageId: result.providerMessageId, simulated: provider.simulated, autoSent: args.auto === true },
     });
     await outreachEvent(tx, {
       type: "SENT",
-      summary: sentLabel(provider),
+      summary: args.auto ? `${sentLabel(provider)}, automatically` : sentLabel(provider),
       campaignId: m.campaignId,
       messageId: m.id,
       enrollmentId: m.enrollmentId,
@@ -514,9 +529,9 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
       data: { providerMessageId: result.providerMessageId, idempotencyKey: m.idempotencyKey },
     });
     await tx.activity.create({
-      data: { businessId: m.businessId, type: ActivityType.OUTREACH_SENT, summary: `Outreach email "${m.subject}"${provider.simulated ? " (simulated)" : provider.manual ? " (sent from your mailbox)" : ""}`, data: { messageId: m.id }, actorId: args.actorId },
+      data: { businessId: m.businessId, type: ActivityType.OUTREACH_SENT, summary: `Outreach email "${m.subject}"${provider.simulated ? " (simulated)" : provider.manual ? " (sent from your mailbox)" : args.auto ? " (sent automatically)" : ""}`, data: { messageId: m.id }, actorId: args.actorId },
     });
-    await audit(tx, { actorId: args.actorId, action: "outreach.message_send", entityType: "OutreachMessage", entityId: m.id, data: { provider: provider.name, simulated: provider.simulated, manual: provider.manual === true } });
+    await audit(tx, { actorId: args.actorId, action: "outreach.message_send", entityType: "OutreachMessage", entityId: m.id, data: { provider: provider.name, simulated: provider.simulated, manual: provider.manual === true, auto: args.auto === true } });
   });
   if (STAGE_ORDER[m.business.stage] < STAGE_ORDER.CONTACTED) await changeStage(db, m.businessId, "CONTACTED", args.actorId, `First outreach email${provider.simulated ? " (simulated)" : ""}`);
 

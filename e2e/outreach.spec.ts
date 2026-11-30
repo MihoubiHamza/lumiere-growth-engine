@@ -159,8 +159,8 @@ test("the kill switch and campaign status stop a send; releasing both allows a s
 
   await page.goto(campaignUrl);
   await page.getByRole("button", { name: "Mark ready for review" }).click();
-  await expect(page.getByRole("button", { name: "Activate (demo)" })).toBeVisible();
-  await page.getByRole("button", { name: "Activate (demo)" }).click();
+  await expect(page.getByRole("button", { name: "Activate" })).toBeVisible();
+  await page.getByRole("button", { name: "Activate" }).click();
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 
   await page.goto(messageUrl);

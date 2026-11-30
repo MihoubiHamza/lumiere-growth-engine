@@ -28,6 +28,12 @@ async function main() {
     APP_URL: `http://127.0.0.1:${APP_PORT}`,
     APP_ENCRYPTION_KEY: crypto.randomBytes(32).toString("base64"),
     NEXT_TELEMETRY_DISABLED: "1",
+    // Never inherit the owner's real-data key or Google client from .env: the
+    // browser tests start from the locked, unconfigured state. (Set but empty, so
+    // Next.js doesn't load the .env values over them.)
+    LGE_REAL_DATA_GATE: "",
+    GOOGLE_OAUTH_CLIENT_ID: "",
+    GOOGLE_OAUTH_CLIENT_SECRET: "",
   };
   const run = (script: string, args: string[], extra: Record<string, string> = {}) =>
     execFileSync(process.execPath, [script, ...args], { cwd: PROJECT_ROOT, env: { ...env, ...extra }, stdio: "inherit" });

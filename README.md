@@ -146,7 +146,7 @@ Open http://127.0.0.1:3000. After a scoring change (Phase 2 introduced scoring v
 2. **Campaigns:** create a campaign with the sample 3-step sequence.
 3. **Choose recipients:** filter, tick a lead (try Mersey Mane) and enrol it. Under **Recipients**, record a legal-basis review if one is needed.
 4. **Messages:** press **Draft step 1**, open the draft, read it, tick the confirmation and approve.
-5. Release the kill switch in Settings, then **Mark ready for review** and **Activate (demo)** on the campaign.
+5. Release the kill switch in Settings, then **Mark ready for review** and **Activate** on the campaign.
 6. Press **Send (simulated)** on the message. Step 2 is drafted for 4 days later and waits in the **Approval queue**.
 7. Press **Simulate replied**: the sequence stops and the follow-up is cancelled. The unsubscribe link in the footer opens a local confirmation page.
 
@@ -172,6 +172,28 @@ The app sends and reads email through one mailbox: Gmail now, or any mailbox wit
 
 **Other mailbox:** fill in the address, password, SMTP and IMAP hosts and ports.
 
+## Automatic sending (test mode)
+
+Approved emails go out by themselves when they are due, a few a day, through the connected mailbox.
+
+**How it works:**
+1. You approve emails as before (the first email, and each follow-up when it is drafted; you can approve a follow-up days ahead).
+2. In the campaign, press **Send automatically when due** (optional campaign cap, default 20/day).
+3. In **Settings → Automatic sending**: tick **Send due emails automatically**, set the daily limit, the minutes between sends, the days, the hours and the time zone.
+4. The worker (`npm run worker`) runs every minute and sends **at most one** due email per run. Nothing is sent while the worker or the computer is off; after downtime the backlog drains one email at a time, within the limits.
+
+**Checked again before every email:** automatic sending on (globally and for the campaign), not paused after an error, the kill switch, real data on, a connected mailbox, inside the days and hours, under the daily limit and the campaign cap, the interval since the last send, test mode (your test addresses only), then the whole existing send check: campaign active, recipient active (no reply, unsubscribe, bounce or exclusion), due date, the content exactly as approved, the recipient and the sender unchanged, the suppression list, the country policy and eligibility, one address per campaign.
+
+**If a check fails:** a lasting reason (suppressed, replied, ineligible, changed) withdraws the approval with the reason in the history; a passing one (kill switch, paused campaign) keeps it for later. A mailbox or sending error marks that email failed and **pauses** automatic sending until you press **Resume**.
+
+**To stop it immediately**, any one of these:
+- **Stop automatic sending now** (Approval queue or Settings);
+- engage the **kill switch** (Settings → Outreach): nothing is sent at all;
+- **Pause** the campaign, or turn off its **automatic sending**;
+- stop the worker (`Ctrl+C` in its terminal).
+
+The **Approval queue** page shows sent today / the daily limit, what is left, what is due now, what is scheduled later, what is waiting because it isn't a test address, failures today and the last run.
+
 ## Tests
 
 ```powershell
@@ -179,7 +201,7 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **231 unit + 178 integration tests (409)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm test`: **236 unit + 195 integration tests (431)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
 - `npm run test:e2e`: **33 browser tests** against a production build with its own database, the sample data and a running worker.
 - No test touches an external website or API: discovery tests use fictional fixtures and a local test server, outreach tests use the fake provider, and mailbox tests use a fake SMTP transport, a fake IMAP inbox and a fake Google token endpoint.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.
@@ -221,6 +243,11 @@ npm run test:e2e
   - Only a GB policy can be edited in Settings. Other countries have no policy, so they're blocked.
   - The unsubscribe page is local (127.0.0.1) and needs a click; there's no public RFC 8058 one-click endpoint.
   - Simulated events come from buttons, not from a provider webhook.
+- Automatic sending:
+  - Every email still needs an approval; follow-ups are drafted automatically but approved by you.
+  - It runs only while the worker runs, one email per minute at most.
+  - Emails approved before this version have no content fingerprint: they can be sent by hand, not automatically (approve them again).
+  - The daily limit counts every mailbox send today (by hand too), not mailbox test emails.
 - Mailbox (test mode):
   - Tested only with fakes. The real Gmail and IMAP connections are untested until you connect your mailbox.
   - It sends only to your own test addresses; sending to prospects is a separate, later change.
@@ -233,7 +260,7 @@ npm run test:e2e
   - An unmatched conversation takes notes but not tasks until it is linked (tasks belong to a lead). It can't be linked to a lead that already has a conversation with the same address.
   - Suggested candidates come from the exact address or the business's own domain only. You can also search leads by name, city or address and choose one yourself; that choice is audited.
   - Classification is manual. Re-classifying never undoes a suppression, hold or history. Leaving Not interested brings a lead back from Lost; other stage changes stay.
-  - Scheduling is shown ("due …") but nothing sends at that time: every send is a manual click.
+  - Due emails are sent at their time only with automatic sending on (see above); otherwise each send is a click.
   - Domain blocks use a short built-in public-suffix list, not the full Public Suffix List.
   - A message idempotency key exists for a future provider. Exactly-once delivery depends on that provider's own guarantee.
   - Templates are plain text only.

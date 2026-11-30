@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/badges";
 import { MessageStatusBadge } from "@/components/outreach-badges";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { AutoSendPanel } from "../autosend-panel";
 
 export const metadata: Metadata = { title: "Approval queue" };
 
@@ -42,6 +43,7 @@ export default async function QueuePage({ searchParams }: PageProps<"/outreach/q
   return (
     <div className="grid gap-6">
       <PageHeader title="Approval queue" description="Every message is reviewed by you. Generating a draft never approves it." />
+      <AutoSendPanel />
       <nav className="flex flex-wrap gap-1" aria-label="Filter">
         {(Object.keys(VIEWS) as View[]).map((v) => (
           <Link

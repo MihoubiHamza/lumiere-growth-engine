@@ -762,6 +762,10 @@ model Campaign {
   // The CRM filters used to build the audience (same shape as the lead list filters).
   audienceFilter   Json?
   duplicatedFromId String?
+  // Automatic sending: approved, due messages go out through the connected mailbox without a click. Off by default.
+  autoSend         Boolean        @default(false)
+  // Most automatic sends per local day for this campaign (the mailbox's daily limit also applies).
+  dailyCap         Int            @default(20)
   createdById      String
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
@@ -796,6 +800,8 @@ model SequenceStep {
 
 enum EnrollmentStatus {
   ACTIVE
+  // Reserved: held after a call or visit until the owner resumes or stops it (not used yet).
+  PAUSED
   EXCLUDED
   STOPPED
   COMPLETED
@@ -819,6 +825,8 @@ model CampaignEnrollment {
   emailNormalized   String?
   status            EnrollmentStatus    @default(ACTIVE)
   stopReason        String?
+  pausedAt          DateTime?
+  pauseReason       String?
   excludedReason    String?
   // Eligibility as assessed at enrolment (re-assessed before approval and sending).
   eligibility       EligibilityDecision
@@ -899,6 +907,10 @@ model OutreachMessage {
   // Sender identity and recipient the approval was given for: a change revokes it.
   approvedSenderHash  String?
   approvedToEmail     String?
+  // Hash of exactly what was approved (subject, body, recipient, sender, step): any change voids the approval.
+  approvedContentHash String?
+  // Sent by automatic sending rather than by a click.
+  autoSent            Boolean            @default(false)
   // Created before the footer was kept separate from the body: must be refreshed or re-drafted.
   legacyFooter        Boolean            @default(false)
   // Send claim: one request at a time; a stuck claim is released as FAILED (outcome unknown).
@@ -924,6 +936,7 @@ model OutreachMessage {
   @@unique([enrollmentId, stepId])
   @@index([status])
   @@index([campaignId, status])
+  @@index([status, scheduledFor])
 }
 
 enum OutreachEventType {
@@ -947,6 +960,8 @@ enum OutreachEventType {
   INBOUND_RECEIVED
   CLASSIFIED
   CONVERSATION_LINKED
+  PAUSED
+  RESUMED
 }
 
 // Append-only outreach history (a database trigger rejects UPDATE/DELETE).

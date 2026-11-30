@@ -1,7 +1,8 @@
 // Background worker (pg-boss on the same local PostgreSQL).
 // Jobs: due reminders (every minute), session cleanup (daily), lead discovery
 // (collect + enrich) and the mailbox check (every 2 minutes: reads replies and
-// bounces). Nothing here sends email or calls an AI service.
+// bounces) and automatic sending (every minute, one approved email at most, only
+// when enabled; see src/lib/outreach/autosend.ts). Nothing calls an AI service.
 // Real-data discovery jobs only run while the real-data gate is open.
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
@@ -12,6 +13,7 @@ import { deleteExpiredSessions, deleteOldLoginAttempts } from "@/lib/auth/sessio
 import { fixtureProviders, realProviders, type ProviderSet } from "@/lib/discovery/providers";
 import { registerDiscoveryWorkers } from "@/lib/discovery/worker";
 import { checkMailbox } from "@/lib/mail/inbound";
+import { runAutoSend } from "@/lib/outreach/autosend";
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -26,6 +28,8 @@ async function main() {
   // The connected mailbox: new replies and bounces every 2 minutes (only while
   // this worker runs; nothing is checked while the computer or worker is off).
   await boss.schedule(QUEUES.mailbox, "*/2 * * * *");
+  // Automatic sending: at most one email per run, every minute (off unless enabled in Settings).
+  await boss.schedule(QUEUES.autosend, "* * * * *");
 
   await boss.work(QUEUES.reminders, async () => {
     const n = await markDueReminders(prisma);
@@ -35,6 +39,10 @@ async function main() {
     const r = await checkMailbox(prisma);
     if (r.status === "error") console.error(`[worker] mailbox check failed: ${r.error}`);
     else if (r.imported || r.bounces) console.log(`[worker] mailbox: ${r.imported} reply(ies), ${r.bounces} bounce(s)`);
+  });
+  await boss.work(QUEUES.autosend, async () => {
+    const r = await runAutoSend(prisma);
+    if (r.status === "sent" || r.status === "skipped" || r.status === "error") console.log(`[worker] automatic sending: ${r.status}: ${r.detail}`);
   });
   await boss.work(QUEUES.cleanup, async () => {
     const s = await deleteExpiredSessions(prisma);

@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-11-30 — M2b: automatic campaign sending (test mode)
+
+**What**
+- **Automatic sending** (`src/lib/outreach/autosend.ts`): approved, due campaign emails go out through the connected mailbox without a click. It reuses the existing send path (`sendMessageSimulated`); there is no second sending system.
+  - Off by default: a global switch (Settings → Automatic sending) and a per-campaign switch ("Send automatically when due", with a campaign daily cap).
+  - Settings: daily limit for the mailbox, minutes between sends, sending days, hours and an explicit time zone (Intl only, no new library; clock changes handled).
+  - The worker runs it every minute; **one email per run** at most. A backlog after downtime drains slowly within the limits.
+  - **Duplicates:** one run at a time (a PostgreSQL advisory lock) plus the existing atomic APPROVED → SENDING claim. An interrupted send becomes FAILED and is never retried automatically.
+  - **Before every email:** the kill switch, real data, the mailbox, the window, the daily limit, the campaign cap, the interval, test mode (the owner's test addresses only), then every existing send check.
+  - **Skips:** a lasting reason withdraws the approval with the reason recorded (`autosend.skip` audit, APPROVAL_REVOKED event); a passing one keeps it. **Failures:** the email is FAILED and automatic sending pauses itself until "Resume".
+  - "Stop automatic sending now", "Run once now" and the dashboard (sent today, left today, due now, scheduled later, not a test address, failed today, last run) on the Approval queue page and in Settings.
+- **Approvals are bound to the exact email** (`approvedContentHash`: subject, body, recipient, sender, step). Any change after approval withdraws it at send time. Approvals from before this version can't be sent automatically.
+- Sends record whether they were automatic (`autoSent`, the event summary and the audit entry).
+- The campaign button "Activate (demo)" is now "Activate".
+- **Migration** `20261130100000_phase5_autopilot` (additive): `Campaign.autoSend` and `dailyCap`, `OutreachMessage.approvedContentHash` and `autoSent`, an index on (status, scheduledFor). It also adds the enrolment status PAUSED, the event types PAUSED/RESUMED and two pause columns, reserved and not used yet.
+- **Housekeeping:** 12 files that earlier edits had switched to CRLF line endings are back to LF (no content change). The browser-test server no longer inherits the owner's real-data key or Google client from `.env`.
+
+**Why**
+- The owner wants campaign emails to go out without clicking each one, safely, at low volume. Real Gmail was verified end to end first.
+
+**Tests**
+- 236 unit + 195 integration (431), up from 409: off by default; both switches; one email per run; the kill switch, days and hours (start inclusive, end exclusive), real data off; test mode never picking other addresses; the interval and a draining backlog; the daily limit per local day and the campaign cap; a follow-up approved ahead sent on its due date; a suppression, a reply and a change after approval each stopping the email; old approvals; paused or switched-off campaigns; three concurrent runs sending once; an interrupted send never re-sent; a provider failure pausing until resumed; the dashboard; time-zone and clock-change days.
+- Mutation checks: removing the run lock, the test-mode filter or the content check makes the tests fail.
+- 33 browser tests.
+- **Live, own addresses only:** one email sent automatically through the real Gmail to fillmicco@gmail.com; the next run waited for the interval. Automatic sending was switched off again afterwards.
+
+**Not done**
+- No email to a real salon; test mode stays on. No AI replies, no Instagram or Messenger. Nothing purchased, no DNS change.
+
 ## 2026-11-30 — Mailbox connector (Gmail or any SMTP/IMAP mailbox), test mode
 
 **What**

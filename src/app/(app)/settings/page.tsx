@@ -16,6 +16,7 @@ import { ConfirmTotpForm, DisableTotpForm } from "./totp-forms";
 import { RealDataForm } from "./real-data-form";
 import { OutreachSettings } from "./outreach-settings";
 import { MailboxSettings } from "./mailbox-settings";
+import { AutoSendPanel } from "../outreach/autosend-panel";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -130,6 +131,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
       </Card>
 
       <MailboxSettings notice={typeof sp.mailbox === "string" ? sp.mailbox : undefined} />
+
+      <AutoSendPanel withSettings />
 
       <OutreachSettings country={policyCountry} scope={policyScope} />
 
