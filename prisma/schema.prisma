@@ -204,6 +204,7 @@ model Business {
   outreachReviews     ContactEligibilityReview[]
   suppressions        SuppressionEntry[]
   conversations       Conversation[]
+  salesDrafts         SalesDraft[]
   reminders      Reminder[]
   stageChanges   StageChange[]
   duplicatesA    DuplicateCandidate[] @relation("DuplicateA")
@@ -1142,4 +1143,61 @@ model ReplyDraft {
   updatedAt      DateTime        @updatedAt
 
   @@index([conversationId, status])
+}
+
+// ─────────────────────── Sales assistant (Phase 5, M3a) ───────────────────────
+// Messages prepared with Claude for the owner to review and send HIMSELF. The app
+// never sends them: "I sent it" only records that he did (Calls & Visits log).
+
+enum SalesChannel {
+  EMAIL
+  INSTAGRAM
+  WHATSAPP
+}
+
+enum SalesTask {
+  FIRST_CONTACT
+  FOLLOW_UP
+  REPLY
+  OBJECTION
+  NEGOTIATION
+}
+
+enum SalesDraftStatus {
+  DRAFT
+  SENT
+  DISCARDED
+}
+
+model SalesDraft {
+  id                String           @id @default(cuid())
+  businessId        String
+  business          Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  channel           SalesChannel
+  task              SalesTask
+  subject           String?
+  body              String
+  // What Claude explained to the owner: insights, angle, reasoning, next action.
+  analysis          Json
+  // Problems found by the app's checks: [{ code, severity: "block"|"warn", message }].
+  flags             Json
+  escalate          Boolean          @default(false)
+  escalationReason  String?
+  // How it was written: CLAUDE_PASTE (copy/paste through claude.ai) or CLAUDE_CHANNEL (M3b).
+  source            String
+  salesVersion      Int
+  commercialVersion Int
+  // The prospect's message it answers, when there is one (pasted or from the inbox).
+  theirMessage      String?
+  editedByOwner     Boolean          @default(false)
+  status            SalesDraftStatus @default(DRAFT)
+  sentAt            DateTime?
+  // The Calls & Visits entry recorded by "I sent it".
+  activityId        String?
+  createdById       String
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([businessId, createdAt])
+  @@index([status])
 }

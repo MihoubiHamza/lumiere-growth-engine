@@ -150,6 +150,7 @@ export const touchpointSchema = z
     objections: z.array(z.enum(OBJECTIONS)).max(4).default([]),
     quote: z.string().trim().max(500).optional().transform((v) => v || undefined),
     notes: z.string().trim().max(5000).optional().transform((v) => v || undefined),
+    messageText: z.string().trim().max(6000).optional().transform((v) => v || undefined),
     nextStep: z
       .object({ title: z.string().trim().min(2, "Name the next step.").max(200), dueAt: z.coerce.date({ message: "Pick when the next step is due." }) })
       .optional(),
@@ -197,6 +198,8 @@ export interface TouchpointData {
   screening: { tpsCheckedAt: string | null; ctpsCheckedAt: string | null; tpsListed: boolean | null; ctpsListed: boolean | null; declared: boolean } | null;
   noteId: string | null;
   reminderId: string | null;
+  /** The message itself, when the log is a one-to-one message (sales assistant). */
+  messageText?: string | null;
 }
 
 /** Counts for the dashboard, from the touchpoints' stored data. */

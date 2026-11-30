@@ -17,6 +17,7 @@ import { RealDataForm } from "./real-data-form";
 import { OutreachSettings } from "./outreach-settings";
 import { MailboxSettings } from "./mailbox-settings";
 import { AutoSendPanel } from "../outreach/autosend-panel";
+import { PlaybookSettings } from "./playbook-settings";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -132,7 +133,9 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
 
       <MailboxSettings notice={typeof sp.mailbox === "string" ? sp.mailbox : undefined} />
 
-      <AutoSendPanel withSettings />
+      <AutoSendPanel />
+
+      <PlaybookSettings />
 
       <OutreachSettings country={policyCountry} scope={policyScope} />
 

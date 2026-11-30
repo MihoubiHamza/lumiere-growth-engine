@@ -41,6 +41,7 @@ import {
 } from "../actions";
 import { ContactForm, LegalStatusForm, NoteForm, ReminderForm } from "./panels";
 import { TouchpointForm } from "../../calls/touchpoint-form";
+import { AssistantCard } from "./assistant-card";
 import { realDataGate } from "@/lib/real-data-gate";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -182,7 +183,7 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
           </form>
           {lead.stage === PipelineStage.APPROVED_FOR_OUTREACH ? (
             <p className="mt-2 text-xs text-muted-foreground">
-              Stage only. Outreach is not built yet (Phase 3), and nothing is sent from this app.
+              Stage only: nothing is sent from this app. Write the first message with the sales assistant below.
             </p>
           ) : null}
         </CardContent>
@@ -190,6 +191,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="grid content-start gap-6 lg:col-span-2">
+          {!lead.mergedInto && !lead.archivedAt && (lead.dataOrigin !== "REAL" || realOpen) ? <AssistantCard businessId={lead.id} /> : null}
+
           <Card>
             <CardHeader>
               <CardTitle>Qualification</CardTitle>

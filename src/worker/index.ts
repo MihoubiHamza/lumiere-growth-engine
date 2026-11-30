@@ -1,8 +1,8 @@
 // Background worker (pg-boss on the same local PostgreSQL).
 // Jobs: due reminders (every minute), session cleanup (daily), lead discovery
 // (collect + enrich) and the mailbox check (every 2 minutes: reads replies and
-// bounces) and automatic sending (every minute, one approved email at most, only
-// when enabled; see src/lib/outreach/autosend.ts). Nothing calls an AI service.
+// bounces). Automatic sending is permanently off (SAFETY.autoSendAllowed) and is
+// not scheduled. Nothing here sends email or calls an AI service.
 // Real-data discovery jobs only run while the real-data gate is open.
 import "dotenv/config";
 import { PgBoss } from "pg-boss";
@@ -14,6 +14,7 @@ import { fixtureProviders, realProviders, type ProviderSet } from "@/lib/discove
 import { registerDiscoveryWorkers } from "@/lib/discovery/worker";
 import { checkMailbox } from "@/lib/mail/inbound";
 import { runAutoSend } from "@/lib/outreach/autosend";
+import { SAFETY } from "@/lib/safety";
 
 async function main() {
   const url = process.env.DATABASE_URL;
@@ -28,8 +29,9 @@ async function main() {
   // The connected mailbox: new replies and bounces every 2 minutes (only while
   // this worker runs; nothing is checked while the computer or worker is off).
   await boss.schedule(QUEUES.mailbox, "*/2 * * * *");
-  // Automatic sending: at most one email per run, every minute (off unless enabled in Settings).
-  await boss.schedule(QUEUES.autosend, "* * * * *");
+  // Automatic sending is permanently off (SAFETY.autoSendAllowed): never scheduled.
+  if (SAFETY.autoSendAllowed) await boss.schedule(QUEUES.autosend, "* * * * *");
+  else await boss.unschedule(QUEUES.autosend).catch(() => undefined);
 
   await boss.work(QUEUES.reminders, async () => {
     const n = await markDueReminders(prisma);

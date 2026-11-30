@@ -8,7 +8,18 @@ export const SAFETY = {
    * recorded with ManualSendProvider (it sends nothing).
    */
   outreachEnabled: false,
-  /** Lead scoring is deterministic and local; no external AI API is called. */
+  /**
+   * Automatic sending is PERMANENTLY OFF (owner's decision, M3a): the owner
+   * personally sends every email, Instagram DM and WhatsApp message. No
+   * automatic sends, replies or follow-ups. runAutoSend refuses, the setting
+   * can't be switched on, and the worker doesn't schedule it.
+   */
+  autoSendAllowed: false,
+  /**
+   * No AI API is called by the app (no API key, no billing). Lead scoring is
+   * deterministic; message writing uses Claude through the owner's own
+   * subscription, by copy and paste (src/lib/assistant/).
+   */
   externalAiCalls: false,
   /** No payment provider is connected. */
   paymentsEnabled: false,

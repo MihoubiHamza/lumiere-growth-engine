@@ -68,7 +68,12 @@ type ContactRow = { id: string; type: ContactType; value: string; normalizedValu
 const describe = (h: SuppressionHit) => `${h.kind.toLowerCase()} ${h.reason === "REPLIED" ? "reply hold" : h.reason.toLowerCase().replace(/_/g, " ")}`;
 
 /** Everything that blocks contacting this lead through this contact (see the header). */
-export async function contactBlocks(tx: Tx, b: { id: string; stage: string; contacts: ContactRow[] }, contact: ContactRow | undefined): Promise<string[]> {
+export async function contactBlocks(
+  tx: Tx,
+  b: { id: string; stage: string; contacts: ContactRow[] },
+  contact: ContactRow | undefined,
+  opts: { ignoreReplyHolds?: boolean } = {},
+): Promise<string[]> {
   const reasons: string[] = [];
   if (b.stage === "SUPPRESSED") reasons.push("the lead is in the Suppressed stage");
   const direct = await findSuppressions(tx, {
@@ -77,7 +82,11 @@ export async function contactBlocks(tx: Tx, b: { id: string; stage: string; cont
     phone: contact?.type === "PHONE" ? contact.normalizedValue : null,
   });
   // Bounces only describe a dead email address; they don't block other channels.
-  for (const h of direct) if (h.reason !== "BOUNCED" || contact?.type === "EMAIL") reasons.push(describe(h));
+  for (const h of direct) {
+    // A reply hold stops campaigns; answering the salon in the conversation it started is fine.
+    if (h.reason === "REPLIED" && opts.ignoreReplyHolds) continue;
+    if (h.reason !== "BOUNCED" || contact?.type === "EMAIL") reasons.push(describe(h));
+  }
   for (const e of b.contacts.filter((c) => c.type === "EMAIL" && c.id !== contact?.id)) {
     for (const h of await findSuppressions(tx, { email: e.value })) {
       if (ALL_CHANNEL_REASONS.has(h.reason)) reasons.push(`${describe(h)} on ${e.value}`);
@@ -107,7 +116,11 @@ export async function contactBlocks(tx: Tx, b: { id: string; stage: string; cont
   return [...new Set(reasons)];
 }
 
-export async function logTouchpoint(db: Db, input: TouchpointInput, actorId: string, now = new Date()) {
+/**
+ * opts.respondingToProspect: our message answers one the salon sent us (sales
+ * assistant replies). A reply hold then doesn't block it; every opt-out still does.
+ */
+export async function logTouchpoint(db: Db, input: TouchpointInput, actorId: string, now = new Date(), opts: { respondingToProspect?: boolean } = {}) {
   const v = touchpointSchema.parse(input);
   const when = occurredAtProblem(v.occurredAt, now);
   if (when) throw new TouchpointError(when);
@@ -130,7 +143,7 @@ export async function logTouchpoint(db: Db, input: TouchpointInput, actorId: str
     const cp = contactProblem(v.channel, v.medium, contact);
     if (cp) throw new TouchpointError(cp);
 
-    const blocks = await contactBlocks(tx, b, contact);
+    const blocks = await contactBlocks(tx, b, contact, { ignoreReplyHolds: opts.respondingToProspect === true });
     const blocked = blocks.length > 0;
     if (v.direction === "OUTBOUND") {
       if (blocked) throw new TouchpointError(`This lead can't be contacted: ${blocks.join("; ")}. Only contact they started can be logged.`);
@@ -199,6 +212,7 @@ export async function logTouchpoint(db: Db, input: TouchpointInput, actorId: str
           : null,
       noteId: note?.id ?? null,
       reminderId: reminder?.id ?? null,
+      messageText: v.messageText ?? null,
     };
     // createdAt = when it was logged (the timeline and "recent" are honest about that);
     // when it happened is in the summary and in data.occurredAt.

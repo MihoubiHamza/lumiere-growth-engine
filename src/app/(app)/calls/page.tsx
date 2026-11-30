@@ -27,7 +27,7 @@ export default async function CallsPage({ searchParams }: PageProps<"/calls">) {
     <div className="grid gap-6">
       <PageHeader
         title="Calls & visits"
-        description="Contact made outside the app, logged by hand: calls, visits and one-to-one messages. Fictional and test records only until the legal questions are answered. Nothing here dials or sends anything."
+        description="Contact made outside the app, logged by hand: calls, visits and one-to-one messages. Real records only while real data is switched on. Nothing here dials or sends anything."
       />
       <form className="flex flex-wrap items-end gap-2" action="/calls">
         <NativeSelect name="period" defaultValue={period} aria-label="Period" className="max-w-44">

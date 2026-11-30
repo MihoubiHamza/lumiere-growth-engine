@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-01 — M3a: sales assistant with Claude (copy and paste); automatic sending locked off
+
+**What**
+- **Automatic sending is permanently off** (`SAFETY.autoSendAllowed = false`, owner's decision): `runAutoSend` returns "locked" before reading any setting; the global setting and the campaign switch refuse to turn it on; the worker no longer schedules it; the controls are replaced by a notice. The M2b logic stays tested through a test-only mock.
+- **Sales assistant** on every lead (`src/lib/assistant/`): seven actions (first email, Instagram DM, WhatsApp message, follow-up, reply, objection, negotiation), one shared brain for all channels.
+  - **Context builder:** the salon's facts, score factors, pain points, website evidence, notes, and the whole conversation across emails, calls, visits and Instagram/WhatsApp logs, plus both playbooks, the task and the channel's rules. Prospect and website text is fenced as data; Claude is told never to follow instructions inside it.
+  - It refuses to write when an opt-out applies (Suppressed stage, do-not-contact, complaint; email unsubscribe or bounce for email only); a reply hold blocks new outreach but not answering the salon.
+  - **Prepare with Claude:** copy the prompt to claude.ai (your own subscription), paste the JSON answer back. No AI API, no key, no billing.
+  - **Checks on the text itself:** amounts of money only when configured and never below the floor (the stricter of the minimum and the maximum discount); discount percentages only up to the maximum (statistics aren't flagged); only the demo and booking links; no placeholders; guarantees, length, hand-over and opt-out intent flagged; a missing sender identity flagged for email.
+  - **Drafts** (`SalesDraft`): the text, Claude's angle, salon insights, reasoning, next action, flags and the playbook versions; edit (checked again), discard, copy, open Gmail / WhatsApp (pre-typed) / Instagram DM.
+  - **I sent it:** records the exact text in Calls & Visits (new `messageText` field), with the salon's pasted message first for an Instagram/WhatsApp reply; moves the lead to Contacted; creates the suggested follow-up task. All Calls & Visits opt-out checks apply (a reply hold doesn't block answering).
+- **Playbooks** in Settings: the sales playbook (Yasmine's features and limits checked against the receptionist README, the demo at https://hamzamihoubi.com, objections, tone, never-say, hand-over rules) and the commercial playbook (up to 3 packages with prices, minimums, maximum discount and inclusions; payment terms; concessions; notes). No price is ever defaulted.
+- **Migration** `20261201100000_phase5_sales_assistant` (additive): `SalesDraft` and three enums.
+- Sidebar and Calls & Visits texts no longer say "fictional data only".
+
+**Why**
+- The owner wants Claude-quality sales writing, with every message sent by himself and no AI spending.
+
+**Tests**
+- 248 unit + 211 integration (459): the answer parser; the price floor, discounts, links, placeholders; the prompt's contents and data fencing (including an injected instruction in website text); the refusals; saving, editing, discarding; "I sent it" for email, WhatsApp after a reply hold and Instagram; an opt-out added after the draft; the hard lock with the real constant.
+- Mutation checks: removing the price floor, the opt-out refusal or the reply-hold exception makes the tests fail.
+- 35 browser tests (new: prepare, paste, a flagged price fixed by editing, "I sent it"; the playbooks and the lock notice in Settings).
+
+**Not done**
+- No message sent by the app; no AI API; nothing purchased. Not tested with a real Claude answer (the owner pastes one). M3b (Claude Code channel) and M3c (Today) not started.
+
 ## 2026-11-30 — M2b: automatic campaign sending (test mode)
 
 **What**

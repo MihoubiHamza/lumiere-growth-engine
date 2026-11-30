@@ -28,9 +28,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         <Nav badges={badges} />
         <div className="mt-auto rounded-md border border-dashed p-2.5 text-xs text-muted-foreground">
           <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
-            <ShieldCheckIcon className="size-3.5" /> Phase 3 · local only
+            <ShieldCheckIcon className="size-3.5" /> Local only · you send everything
           </div>
-          Fictional data only. Outreach is simulated: no real emails, AI calls or payments.
+          Nothing is sent automatically. Real data only when you switch it on. No AI API calls or payments.
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">

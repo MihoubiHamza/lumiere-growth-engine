@@ -172,27 +172,20 @@ The app sends and reads email through one mailbox: Gmail now, or any mailbox wit
 
 **Other mailbox:** fill in the address, password, SMTP and IMAP hosts and ports.
 
-## Automatic sending (test mode)
+## Sales assistant (Claude, copy and paste)
 
-Approved emails go out by themselves when they are due, a few a day, through the connected mailbox.
+On every lead, the **Sales assistant** writes with Claude, using everything the CRM knows: the salon's research and score, the whole conversation (emails, logged calls, visits, Instagram and WhatsApp messages) and your two playbooks. **You send every message yourself.**
 
-**How it works:**
-1. You approve emails as before (the first email, and each follow-up when it is drafted; you can approve a follow-up days ahead).
-2. In the campaign, press **Send automatically when due** (optional campaign cap, default 20/day).
-3. In **Settings → Automatic sending**: tick **Send due emails automatically**, set the daily limit, the minutes between sends, the days, the hours and the time zone.
-4. The worker (`npm run worker`) runs every minute and sends **at most one** due email per run. Nothing is sent while the worker or the computer is off; after downtime the backlog drains one email at a time, within the limits.
+1. Choose what to write: first email, Instagram DM, WhatsApp message, follow-up, reply, objection response or negotiation response (and the channel). For an Instagram or WhatsApp reply, paste their message.
+2. **Prepare with Claude**, **Copy prompt**, **Open claude.ai**, paste it into your own Claude chat.
+3. Copy Claude's whole answer back and press **Save Claude's answer as a draft**.
+4. The app checks it: prices and discounts must be ones you configured (never below your minimums), only your demo and booking links, no placeholders, length per channel. Problems show in red ("Fix before sending") or amber ("Check"). Claude's angle, what the salon needs, its reasoning and the next step are shown with the draft.
+5. Edit if you like (checked again), then **Copy message** and **Open in Gmail** / **Open WhatsApp** (message pre-typed) / **Open Instagram DM**, and send it there.
+6. Tick and press **I sent it**: it's recorded in Calls & Visits with the exact text (and their pasted message for an Instagram/WhatsApp reply), the lead moves to Contacted, and a follow-up task is created when Claude suggested one.
 
-**Checked again before every email:** automatic sending on (globally and for the campaign), not paused after an error, the kill switch, real data on, a connected mailbox, inside the days and hours, under the daily limit and the campaign cap, the interval since the last send, test mode (your test addresses only), then the whole existing send check: campaign active, recipient active (no reply, unsubscribe, bounce or exclusion), due date, the content exactly as approved, the recipient and the sender unchanged, the suppression list, the country policy and eligibility, one address per campaign.
+**Playbooks (Settings → Sales playbook):** what Yasmine does and can't do (checked against the receptionist project), the demo (https://hamzamihoubi.com), objections, tone, what never to say, when to hand over to you; and your **packages, minimum prices, maximum discount, payment terms and allowed concessions**. With no package configured, Claude may not state any price, and any amount it writes is flagged.
 
-**If a check fails:** a lasting reason (suppressed, replied, ineligible, changed) withdraws the approval with the reason in the history; a passing one (kill switch, paused campaign) keeps it for later. A mailbox or sending error marks that email failed and **pauses** automatic sending until you press **Resume**.
-
-**To stop it immediately**, any one of these:
-- **Stop automatic sending now** (Approval queue or Settings);
-- engage the **kill switch** (Settings → Outreach): nothing is sent at all;
-- **Pause** the campaign, or turn off its **automatic sending**;
-- stop the worker (`Ctrl+C` in its terminal).
-
-The **Approval queue** page shows sent today / the daily limit, what is left, what is due now, what is scheduled later, what is waiting because it isn't a test address, failures today and the last run.
+**Automatic sending is permanently off**: nothing is ever sent, replied to or followed up automatically.
 
 ## Tests
 
@@ -201,8 +194,8 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **236 unit + 195 integration tests (431)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
-- `npm run test:e2e`: **33 browser tests** against a production build with its own database, the sample data and a running worker.
+- `npm test`: **248 unit + 211 integration tests (459)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm run test:e2e`: **35 browser tests** against a production build with its own database, the sample data and a running worker.
 - No test touches an external website or API: discovery tests use fictional fixtures and a local test server, outreach tests use the fake provider, and mailbox tests use a fake SMTP transport, a fake IMAP inbox and a fake Google token endpoint.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.
 
@@ -243,11 +236,12 @@ npm run test:e2e
   - Only a GB policy can be edited in Settings. Other countries have no policy, so they're blocked.
   - The unsubscribe page is local (127.0.0.1) and needs a click; there's no public RFC 8058 one-click endpoint.
   - Simulated events come from buttons, not from a provider webhook.
-- Automatic sending:
-  - Every email still needs an approval; follow-ups are drafted automatically but approved by you.
-  - It runs only while the worker runs, one email per minute at most.
-  - Emails approved before this version have no content fingerprint: they can be sent by hand, not automatically (approve them again).
-  - The daily limit counts every mailbox send today (by hand too), not mailbox test emails.
+- Sales assistant:
+  - Copy and paste through claude.ai: Claude's quality, your subscription's usage limits. One-click generation through a Claude Code session is the next step (M3b).
+  - The checks catch prices, discounts, links and placeholders in the text; they can't judge whether an argument is true. Read every draft.
+  - Instagram and WhatsApp replies are pasted in by hand (no Meta or WhatsApp connection).
+  - Drafts stay on a lead that is later merged into another one.
+- Automatic sending: permanently off (`SAFETY.autoSendAllowed`); the M2b code is kept but can't run.
 - Mailbox (test mode):
   - Tested only with fakes. The real Gmail and IMAP connections are untested until you connect your mailbox.
   - It sends only to your own test addresses; sending to prospects is a separate, later change.

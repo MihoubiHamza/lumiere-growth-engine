@@ -1,6 +1,15 @@
-// Automatic sending (M2b), with a fake SMTP transport and an injected clock.
+// Automatic sending (M2b) logic, with a fake SMTP transport and an injected clock.
 // Test mode stays on throughout: only the owner's test addresses can receive.
-import { beforeEach, describe, expect, it } from "vitest";
+//
+// The app has automatic sending PERMANENTLY LOCKED OFF (SAFETY.autoSendAllowed,
+// see autosend-lock.test.ts). This file lifts the lock in a test-only module mock
+// so the logic stays tested; nothing in the app can do that.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/safety", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/safety")>();
+  return { ...real, SAFETY: { ...real.SAFETY, autoSendAllowed: true } };
+});
 import { prisma } from "@/lib/db";
 import { createLead, verifyLegalStatus } from "@/lib/leads/service";
 import { createCampaign, enrollLeads, setCampaignStatus } from "@/lib/outreach/campaigns";

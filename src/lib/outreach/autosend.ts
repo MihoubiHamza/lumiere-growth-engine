@@ -1,3 +1,8 @@
+// Automatic sending (M2b) — HARD-LOCKED OFF since M3a (SAFETY.autoSendAllowed is
+// false): runAutoSend returns "locked" before reading anything, the settings and
+// the campaign switch refuse to turn it on, and the worker doesn't schedule it.
+// The logic below is kept, and tested with the lock lifted in a test-only mock.
+//
 // Automatic sending (M2b). Approved, due campaign emails go out through the
 // connected mailbox without a click, a little at a time.
 //
@@ -75,8 +80,16 @@ export async function getAutoSendSettings(db: Db): Promise<AutoSendSettings> {
   return parsed.success ? parsed.data : DEFAULT_AUTOSEND;
 }
 
+export class AutoSendLocked extends Error {
+  constructor() {
+    super("Automatic sending is permanently off: you send every message yourself.");
+    this.name = "AutoSendLocked";
+  }
+}
+
 export async function saveAutoSendSettings(db: Db, input: z.input<typeof autoSendSchema>, actorId: string) {
   const v = autoSendSchema.parse(input);
+  if (v.enabled && !SAFETY.autoSendAllowed) throw new AutoSendLocked();
   const value = { ...v, days: [...new Set(v.days)].sort() } as unknown as Prisma.InputJsonValue;
   await db.appSetting.upsert({ where: { key: AUTOSEND_KEY }, create: { key: AUTOSEND_KEY, value, updatedById: actorId }, update: { value, updatedById: actorId } });
   await audit(db, { actorId, action: v.enabled ? "autosend.settings_on" : "autosend.settings_off", entityType: "AppSetting", entityId: AUTOSEND_KEY, data: value });
@@ -114,6 +127,7 @@ export async function stopAutoSend(db: Db, actorId: string) {
 }
 
 export async function setCampaignAutoSend(db: Db, args: { campaignId: string; on: boolean; dailyCap?: number; actorId: string }) {
+  if (args.on && !SAFETY.autoSendAllowed) throw new AutoSendLocked();
   const cap = args.dailyCap === undefined ? undefined : z.coerce.number().int().min(1).max(200).parse(args.dailyCap);
   const c = await db.campaign.update({ where: { id: args.campaignId }, data: { autoSend: args.on, ...(cap ? { dailyCap: cap } : {}) } });
   await audit(db, { actorId: args.actorId, action: args.on ? "campaign.autosend_on" : "campaign.autosend_off", entityType: "Campaign", entityId: c.id, data: { dailyCap: c.dailyCap } });
@@ -154,6 +168,7 @@ export function inSendingWindow(date: Date, s: Pick<AutoSendSettings, "days" | "
 // ─── The runner ───────────────────────────────────────────────────────
 
 export type RunStatus =
+  | "locked"
   | "sent"
   | "disabled"
   | "paused-for-error"
@@ -207,6 +222,8 @@ export async function runAutoSend(db: Db, deps: { now?: Date; provider?: EmailPr
 }
 
 async function runOnce(db: Db, now: Date, injected?: EmailProvider): Promise<RunResult> {
+  // The hard lock comes first, before any setting is read.
+  if (!SAFETY.autoSendAllowed) return { status: "locked", detail: "Automatic sending is permanently off." };
   const s = await getAutoSendSettings(db);
   if (!s.enabled) return { status: "disabled", detail: "Automatic sending is off." };
   const state = await getAutoSendState(db);
