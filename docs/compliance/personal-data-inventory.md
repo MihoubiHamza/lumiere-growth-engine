@@ -43,7 +43,8 @@ The app records each contact's kind as `GENERIC_BUSINESS`, `NAMED_PERSON` or `UN
 
 - **Fictional mode** (always available) uses only the bundled fictional fixtures. Fictional and test records must pass the fictional-data guard: example domains and Ofcom drama numbers only.
 - **Real-data mode** needs both keys:
-  1. `.env` contains `LGE_REAL_DATA_GATE=legal-review-complete`, added by the owner by hand;
-  2. the owner turns on "Real-data discovery" in Settings and types the confirmation sentence. This is audit-logged.
-- Either key missing means: no OSM extract reading, no website fetching, no Companies House calls, and no record with the `REAL` origin.
+  1. `.env` contains `LGE_REAL_DATA_GATE=owner-use`, added by the owner by hand;
+  2. the owner turns on "Real data" in Settings and types the sentence "I will contact real businesses only where the law allows it". This is audit-logged.
+- Either key missing means: no OSM extract reading, no website fetching, no Companies House calls, no record with the `REAL` origin, and no logging of or outreach to real records.
+- Since 2026-11-30 (decision 0006) the gate is the owner's own decision for their own use, not a completed legal review.
 - The owner can always switch it off; that is also audit-logged.

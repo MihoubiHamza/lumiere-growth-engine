@@ -304,7 +304,9 @@ describe("eligibility (pure)", () => {
   });
 
   it("blocks real records, wrong countries, missing or invalid emails, archived and suppressed-stage leads", () => {
-    expect(assessEligibility(base({ business: { ...base().business, dataOrigin: "REAL" } })).decision).toBe("BLOCKED");
+    expect(assessEligibility(base({ business: { ...base().business, dataOrigin: "REAL" } })).decision).toBe("BLOCKED"); // real-data gate closed
+    const realOpen = assessEligibility(base({ business: { ...base().business, dataOrigin: "REAL" }, realDataOpen: true }));
+    expect(realOpen.checks.find((c) => c.code === "origin")).toMatchObject({ outcome: "pass" });
     expect(assessEligibility(base({ campaignCountry: "FR" })).decision).toBe("BLOCKED");
     expect(assessEligibility(base({ contact: null })).decision).toBe("BLOCKED");
     expect(assessEligibility(base({ contact: { ...base().contact!, verification: "INVALID" } })).decision).toBe("BLOCKED");

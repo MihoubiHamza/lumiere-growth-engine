@@ -53,7 +53,7 @@ export function JobForm({
           <span>
             <span className="font-medium">OpenStreetMap extract (real businesses)</span>
             <span className="block text-xs text-muted-foreground">
-              {realOpen ? "Reads a Geofabrik .osm.pbf file from the .data/osm folder." : "Locked until the legal review is done and both safety keys are set (Settings)."}
+              {realOpen ? "Reads a Geofabrik .osm.pbf file from the .data/osm folder." : "Locked until real data is switched on (both safety keys, in Settings)."}
             </span>
           </span>
         </label>

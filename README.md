@@ -85,13 +85,13 @@ It is completely separate from the Lumière receptionist repository and from n8n
 
 ## Safety boundaries
 
-- **No real email, no automated outreach, no AI calls, no payments, no hosting.** These are constants in [`src/lib/safety.ts`](src/lib/safety.ts). Outreach uses `FakeEmailProvider` only; sending is manual and simulated.
-- **Outreach kill switch** (Settings → Outreach) is engaged by default. Real (`REAL`) records are always blocked from outreach.
-- **Real-data discovery is OFF** and needs two keys:
-  1. `LGE_REAL_DATA_GATE=legal-review-complete` in `.env` (only after the legal review);
-  2. the **Settings → Real-data discovery** switch, turned on with a typed sentence.
+- **The app sends no real email itself, and makes no AI calls, payments or hosting.** These are constants in [`src/lib/safety.ts`](src/lib/safety.ts). Fictional records use `FakeEmailProvider` (simulated). To a real salon, you send the approved email from your own mailbox ("Open in my email app"), then click **I sent it**: the app records it and schedules the follow-up.
+- **Outreach kill switch** (Settings → Outreach) is engaged by default. Real (`REAL`) records are blocked while real data is off, and each country needs a reviewed **live** policy (Settings → Outreach, Records: Real) before its salons are eligible.
+- **Real data is OFF** by default and needs two keys:
+  1. `LGE_REAL_DATA_GATE=owner-use` in `.env`, added by you by hand;
+  2. the **Settings → Real data** switch, turned on with a typed sentence ("I will contact real businesses only where the law allows it").
 
-  While it's off, extract files, live websites and Companies House are never touched, and real (`REAL`) records can't be created or imported.
+  While it's off, extract files, live websites and Companies House are never touched, real (`REAL`) records can't be created, imported, logged or contacted. The Algerian legal questions remain open (`docs/compliance/algeria-law-18-07.md`); the gate is your decision, not a legal review.
 - **Fictional and test records** must always use example domains (`example.com`, `.example`, `.test`…) and Ofcom drama phone numbers (e.g. `07700 900123`).
 - See `docs/compliance/` (Algerian law notes, personal-data inventory).
 
@@ -164,7 +164,7 @@ npm test
 npm run test:e2e
 ```
 
-- `npm test`: **231 unit + 166 integration tests (397)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
+- `npm test`: **231 unit + 169 integration tests (400)**. Integration tests use a throwaway PostgreSQL and real pg-boss queues.
 - `npm run test:e2e`: **33 browser tests** against a production build with its own database, the sample data and a running worker.
 - No test touches an external website or API: discovery tests use fictional fixtures and a local test server, and outreach tests use the fake provider.
 - Also: `npm run typecheck`, `npm run lint`, `npm run build`.

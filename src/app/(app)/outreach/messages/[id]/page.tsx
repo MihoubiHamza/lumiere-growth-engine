@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requireUser } from "@/lib/auth/server";
 import { assessLead } from "@/lib/outreach/eligibility";
-import { hasBlockingWarning, messageFooter } from "@/lib/outreach/messages";
+import { composeText, hasBlockingWarning, messageFooter } from "@/lib/outreach/messages";
 import { checkContent } from "@/lib/outreach/personalize";
 import type { MessageWarning, PersonalizationUse } from "@/lib/outreach/personalize";
 import { findSuppressions } from "@/lib/outreach/suppression";
@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { approveMessageAction, editMessageAction, rejectMessageAction, returnToDraftAction, sendSimulatedAction, simulateEventAction } from "../../../campaigns/actions";
+import { approveMessageAction, editMessageAction, manualSendAction, rejectMessageAction, returnToDraftAction, sendSimulatedAction, simulateEventAction } from "../../../campaigns/actions";
 import { simulateReplyAction } from "../../../inbox/actions";
 import { ReplyExamples } from "../../../inbox/reply-examples";
 import { FAKE_REPLIES } from "@/lib/inbox/provider";
@@ -40,7 +40,10 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
     killSwitchEngaged(prisma),
     getSenderIdentity(prisma),
   ]);
-  const footer = messageFooter(sender, m.id).trim();
+  const real = b.dataOrigin === "REAL";
+  const footer = messageFooter(sender, m.id, { real }).trim();
+  const fullText = composeText(m.body, sender, m.id, { real });
+  const mailto = `mailto:${encodeURIComponent(m.toEmail)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(fullText)}`;
   // Stored warnings plus a fresh check of the text as it is now (approval re-checks it too).
   const stored = (m.warnings ?? []) as unknown as MessageWarning[];
   const fresh = checkContent(m.subject, m.body).filter((w) => !stored.some((x) => x.code === w.code && x.message === w.message));
@@ -225,7 +228,28 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
                 </ActionForm>
               ) : null}
               {m.status === "REJECTED" ? <p className="text-sm">Rejected: {m.rejectReason}. Edit it to send it back for review.</p> : null}
-              {m.status === "APPROVED" ? (
+              {m.status === "APPROVED" && real ? (
+                <ActionForm action={manualSendAction} className="grid gap-2">
+                  <input type="hidden" name="messageId" value={m.id} />
+                  <p className="text-xs text-muted-foreground">
+                    Send it from your own mailbox: open it in your email app (or copy the text below), press Send there, then confirm here. The app
+                    records it and schedules the next follow-up. It sends nothing itself. Needs the kill switch released and the campaign active.
+                    {killed ? " The kill switch is engaged." : ""}
+                  </p>
+                  <a href={mailto} className="w-fit rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                    Open in my email app
+                  </a>
+                  <Textarea readOnly value={fullText} rows={8} aria-label="Full email text to copy" className="font-mono text-xs" />
+                  <label className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" name="confirmSent" className="mt-0.5 size-4 accent-primary" />
+                    <span>I sent exactly this email to {m.toEmail} from my mailbox.</span>
+                  </label>
+                  <div>
+                    <SubmitButton>I sent it</SubmitButton>
+                  </div>
+                </ActionForm>
+              ) : null}
+              {m.status === "APPROVED" && !real ? (
                 <ActionForm action={sendSimulatedAction} className="grid gap-2">
                   <input type="hidden" name="messageId" value={m.id} />
                   <p className="text-xs text-muted-foreground">
@@ -248,7 +272,7 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
                   </div>
                 </ActionForm>
               ) : null}
-              {m.status === "SENT" ? (
+              {m.status === "SENT" && m.simulated ? (
                 <ActionForm action={simulateReplyAction} className="grid gap-2 rounded-lg border border-dashed border-violet-500/50 p-3">
                   <input type="hidden" name="messageId" value={m.id} />
                   <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -267,7 +291,7 @@ export default async function MessagePage({ params }: PageProps<"/outreach/messa
                   </div>
                 </ActionForm>
               ) : null}
-              {m.status === "SENT" ? (
+              {m.status === "SENT" && m.simulated ? (
                 <ActionForm action={simulateEventAction} className="grid gap-2">
                   <input type="hidden" name="messageId" value={m.id} />
                   <p className="flex items-center gap-2 text-xs text-muted-foreground">

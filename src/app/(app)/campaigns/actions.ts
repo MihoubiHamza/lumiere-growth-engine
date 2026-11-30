@@ -23,7 +23,7 @@ import {
   updateCampaign,
   updateStep,
 } from "@/lib/outreach/campaigns";
-import { approveMessage, draftStep, editMessage, refreshDrafts, rejectMessage, returnFailedToDraft, sendMessageSimulated, simulateEvent } from "@/lib/outreach/messages";
+import { approveMessage, draftStep, editMessage, recordManualSend, refreshDrafts, rejectMessage, returnFailedToDraft, sendMessageSimulated, simulateEvent } from "@/lib/outreach/messages";
 import { SendingDisabled } from "@/lib/outreach/provider";
 import { SAMPLE_STEPS } from "@/lib/outreach/personalize";
 import { SuppressionError } from "@/lib/outreach/suppression";
@@ -265,6 +265,18 @@ export async function sendSimulatedAction(_prev: ActionState, fd: FormData): Pro
   }
   revalidatePath("/", "layout");
   return { ok: true, message: "Sent (simulated): nothing left this computer." };
+}
+
+export async function manualSendAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  const user = await requireUser();
+  if (fd.get("confirmSent") !== "on") return { error: "Tick the box to confirm you sent this exact email from your mailbox." };
+  try {
+    await recordManualSend(prisma, { messageId: id(fd, "messageId"), actorId: user.id });
+  } catch (err) {
+    return fail(err);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Recorded as sent from your mailbox. The next follow-up is drafted with its due date." };
 }
 
 export async function simulateEventAction(_prev: ActionState, fd: FormData): Promise<ActionState> {

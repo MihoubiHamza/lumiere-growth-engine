@@ -15,8 +15,9 @@ import { normalizeEmail } from "@/lib/leads/normalize";
 import { changeStage, changeStageInTx } from "@/lib/leads/service";
 import { OutreachError, outreachEvent, stopAllOutreachFor } from "./campaigns";
 import { assessLead } from "./eligibility";
-import { checkContent, complianceFooter, renderTemplate, resolveVariables, senderHash, unsubscribeUrl, type MessageWarning } from "./personalize";
-import { assertProviderAllowed, getEmailProvider, type EmailProvider, type FakeEmailProvider, type ProviderEvent, type ProviderEventType } from "./provider";
+import { checkContent, complianceFooter, publicUnsubscribeAvailable, renderTemplate, resolveVariables, senderHash, unsubscribeUrl, type MessageWarning } from "./personalize";
+import { realDataGate } from "@/lib/real-data-gate";
+import { assertProviderAllowed, getEmailProvider, manualSendProvider, type EmailProvider, type FakeEmailProvider, type ProviderEvent, type ProviderEventType } from "./provider";
 import { addSuppression, findSuppressions, lockSuppressions, normalizeSuppressionValue } from "./suppression";
 import { getSenderIdentity, killSwitchEngaged, setSenderIdentity, type SenderIdentity } from "./settings";
 
@@ -33,14 +34,20 @@ export const STALE_SEND_MS = 5 * 60_000;
 export const hasBlockingWarning = (w: unknown) => Array.isArray(w) && (w as MessageWarning[]).some((x) => x.severity === "block");
 const blocking = (ws: MessageWarning[]) => ws.filter((w) => w.severity === "block");
 
-/** The footer for one message, built from trusted settings and a signed token. */
-export function messageFooter(sender: SenderIdentity | null, messageId: string | null) {
+/**
+ * The footer for one message, built from trusted settings and a signed token.
+ * A real salon only gets the unsubscribe link when APP_URL is a public HTTPS
+ * address (a link to this computer wouldn't work); otherwise it is told to reply
+ * "unsubscribe".
+ */
+export function messageFooter(sender: SenderIdentity | null, messageId: string | null, opts: { real?: boolean } = {}) {
+  if (opts.real && !publicUnsubscribeAvailable()) return complianceFooter(sender, null);
   return complianceFooter(sender, messageId ? unsubscribeUrl(messageId) : "[unsubscribe link added when drafted]");
 }
 
 /** Exactly what is (or would be) sent: the stored body plus the server-built footer. */
-export function composeText(body: string, sender: SenderIdentity | null, messageId: string | null) {
-  return body.trim() + messageFooter(sender, messageId);
+export function composeText(body: string, sender: SenderIdentity | null, messageId: string | null, opts: { real?: boolean } = {}) {
+  return body.trim() + messageFooter(sender, messageId, opts);
 }
 
 /** Renders one step for one enrolment (used for drafts and previews). */
@@ -62,7 +69,7 @@ export async function renderForEnrollment(db: Db | Tx, args: { enrollmentId: str
   return {
     subject: subjectText,
     content,
-    footer: messageFooter(sender, args.messageId ?? null),
+    footer: messageFooter(sender, args.messageId ?? null, { real: b.dataOrigin === "REAL" }),
     used: [...used.values()],
     warnings: dedupe(warnings),
     contact,
@@ -367,6 +374,24 @@ export async function returnFailedToDraft(db: Db, args: { messageId: string; act
   return m;
 }
 
+/** Unsubscribe headers: the one-click link when it is reachable, otherwise a mailto to the reply-to address. */
+function listUnsubscribeHeaders(messageId: string, sender: SenderIdentity, real: boolean, idempotencyKey: string | null): Record<string, string> {
+  const headers: Record<string, string> = { "Message-ID": outboundMessageRef(idempotencyKey ?? `lge-msg-${messageId}`) };
+  if (!real || publicUnsubscribeAvailable()) {
+    headers["List-Unsubscribe"] = `<${unsubscribeUrl(messageId)}>`;
+    headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
+  } else {
+    headers["List-Unsubscribe"] = `<mailto:${sender.replyTo}?subject=unsubscribe>`;
+  }
+  return headers;
+}
+
+/** How a send is described in the history. */
+function sentLabel(provider: EmailProvider) {
+  if (provider.manual) return "Sent from your own mailbox (recorded)";
+  return provider.simulated ? "Sent (simulated: nothing left this computer)" : "Sent";
+}
+
 /**
  * Sends one approved message. Phase 3: the fake provider only (simulated).
  *
@@ -415,7 +440,10 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
     if (m.campaign.status !== "ACTIVE") return await refuse(`The campaign is ${m.campaign.status.toLowerCase().replace(/_/g, " ")}, not active.`);
     if (m.enrollment.status !== "ACTIVE") return await refuse(`The recipient is ${m.enrollment.status.toLowerCase()} in this campaign.`);
     if (m.scheduledFor && m.scheduledFor > now) return await refuse(`This follow-up is scheduled for ${m.scheduledFor.toISOString().slice(0, 10)}.`);
-    if (m.business.dataOrigin === "REAL") return await refuse("Real records can't be sent to in this version.");
+    if (m.business.dataOrigin === "REAL") {
+      if (provider.simulated) return await refuse("Simulated sending is for fictional and test records only.");
+      if (!(await realDataGate(db)).open) return await refuse("Real data is switched off (Settings → Real data).");
+    }
     if (m.legacyFooter) return await withdraw("it was drafted before footers were kept separate");
     const problems = contentProblems(m);
     if (problems.length) return await withdraw(`the text has blocking problems (${problems.map((p) => p.message).join("; ")})`);
@@ -447,12 +475,8 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
       from: { name: `${sender.senderName} (${sender.businessName})`, email: sender.replyTo },
       replyTo: sender.replyTo,
       subject: m.subject,
-      text: composeText(m.body, sender, m.id),
-      headers: {
-        "Message-ID": outboundMessageRef(m.idempotencyKey ?? `lge-msg-${m.id}`),
-        "List-Unsubscribe": `<${unsubscribeUrl(m.id)}>`,
-        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-      },
+      text: composeText(m.body, sender, m.id, { real: dataOrigin === "REAL" }),
+      headers: listUnsubscribeHeaders(m.id, sender, dataOrigin === "REAL", m.idempotencyKey),
       dataOrigin,
       idempotencyKey: m.idempotencyKey ?? `lge-msg-${m.id}`,
     });
@@ -474,7 +498,7 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
     });
     await outreachEvent(tx, {
       type: "SENT",
-      summary: provider.simulated ? "Sent (simulated: nothing left this computer)" : "Sent",
+      summary: sentLabel(provider),
       campaignId: m.campaignId,
       messageId: m.id,
       enrollmentId: m.enrollmentId,
@@ -485,9 +509,9 @@ export async function sendMessageSimulated(db: Db, args: { messageId: string; ac
       data: { providerMessageId: result.providerMessageId, idempotencyKey: m.idempotencyKey },
     });
     await tx.activity.create({
-      data: { businessId: m.businessId, type: ActivityType.OUTREACH_SENT, summary: `Outreach email "${m.subject}"${provider.simulated ? " (simulated)" : ""}`, data: { messageId: m.id }, actorId: args.actorId },
+      data: { businessId: m.businessId, type: ActivityType.OUTREACH_SENT, summary: `Outreach email "${m.subject}"${provider.simulated ? " (simulated)" : provider.manual ? " (sent from your mailbox)" : ""}`, data: { messageId: m.id }, actorId: args.actorId },
     });
-    await audit(tx, { actorId: args.actorId, action: "outreach.message_send", entityType: "OutreachMessage", entityId: m.id, data: { provider: provider.name, simulated: provider.simulated } });
+    await audit(tx, { actorId: args.actorId, action: "outreach.message_send", entityType: "OutreachMessage", entityId: m.id, data: { provider: provider.name, simulated: provider.simulated, manual: provider.manual === true } });
   });
   if (STAGE_ORDER[m.business.stage] < STAGE_ORDER.CONTACTED) await changeStage(db, m.businessId, "CONTACTED", args.actorId, `First outreach email${provider.simulated ? " (simulated)" : ""}`);
 
@@ -703,4 +727,14 @@ async function setStageInTx(tx: Tx, b: { id: string; stage: PipelineStage }, to:
   if (to === "SUPPRESSED") await lockSuppressions(tx);
   await tx.business.update({ where: { id: b.id }, data: { stage: to, stageChangedAt: new Date() } });
   await tx.stageChange.create({ data: { businessId: b.id, fromStage: b.stage, toStage: to, reason } });
+}
+
+/**
+ * Records that the owner sent an approved message from their own mailbox. Every
+ * check a send makes runs first (kill switch, campaign, recipient, due date,
+ * content, sender, suppression, eligibility); then it is marked sent and the next
+ * follow-up is drafted, exactly as for any other send. Nothing is sent by the app.
+ */
+export async function recordManualSend(db: Db, args: { messageId: string; actorId: string; now?: Date }) {
+  return sendMessageSimulated(db, { messageId: args.messageId, actorId: args.actorId, provider: manualSendProvider, now: args.now });
 }

@@ -41,6 +41,7 @@ import {
 } from "../actions";
 import { ContactForm, LegalStatusForm, NoteForm, ReminderForm } from "./panels";
 import { TouchpointForm } from "../../calls/touchpoint-form";
+import { realDataGate } from "@/lib/real-data-gate";
 
 const SOURCE_LABEL: Record<string, string> = {
   CSV_IMPORT: "CSV import",
@@ -76,6 +77,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
   await requireUser();
   const { id } = await params;
+  const realOpen = (await realDataGate(prisma)).open;
   const lead = await prisma.business.findUnique({
     where: { id },
     include: {
@@ -456,8 +458,8 @@ export default async function LeadPage({ params }: PageProps<"/leads/[id]">) {
               <CardDescription>Records contact made outside the app. It shows on the timeline and the Calls &amp; visits page. Nothing is dialled or sent.</CardDescription>
             </CardHeader>
             <CardContent>
-              {lead.dataOrigin === "REAL" ? (
-                <p className="text-sm text-muted-foreground">Real records can&apos;t be logged yet: the legal questions are still open.</p>
+              {lead.dataOrigin === "REAL" && !realOpen ? (
+                <p className="text-sm text-muted-foreground">Real data is switched off (Settings → Real data), so contact with this real record can&apos;t be logged.</p>
               ) : (
                 <TouchpointForm businessId={lead.id} contacts={lead.contacts.map((c) => ({ id: c.id, type: c.type, value: c.value, verification: c.verification }))} defaultWhen={nowInputValue()} stage={lead.stage} />
               )}

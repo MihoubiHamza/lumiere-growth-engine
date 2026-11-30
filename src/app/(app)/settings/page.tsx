@@ -24,7 +24,10 @@ const SAFETY_ROWS: { label: string; on: boolean; detail: string }[] = [
   { label: "Payments", on: SAFETY.paymentsEnabled, detail: "No payment provider is connected." },
 ];
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
+  const sp = await searchParams;
+  const policyCountry = typeof sp.policyCountry === "string" && /^[A-Za-z]{2}$/.test(sp.policyCountry) ? sp.policyCountry.toUpperCase() : "GB";
+  const policyScope = sp.policyScope === "LIVE" ? "LIVE" : "DEMO";
   const user = await requireUser();
   const full = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
   const pending = full.totpEnabledAt ? null : await pendingTotpSecret(prisma, user.id);
@@ -91,10 +94,11 @@ export default async function SettingsPage() {
 
       <Card id="real-data">
         <CardHeader>
-          <CardTitle>Real-data discovery</CardTitle>
+          <CardTitle>Real data</CardTitle>
           <CardDescription>
-            Off by default. Turn it on only after the Algerian legal review (docs/compliance/algeria-law-18-07.md). It needs two keys, and every
-            change is audit-logged.
+            Off by default. Turn it on to find, store and contact real salons for your own use. You stay responsible for contacting them lawfully:
+            each country also needs a reviewed live outreach policy (Settings → Outreach) before its salons are eligible. It needs two keys, and
+            every change is audit-logged.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 text-sm">
@@ -102,7 +106,7 @@ export default async function SettingsPage() {
             <li className="flex items-start gap-2">
               {gate.envKeySet ? <CheckIcon className="mt-0.5 size-4 text-amber-600" /> : <XIcon className="mt-0.5 size-4 text-emerald-600" />}
               <span>
-                <span className="font-medium">Key 1, .env:</span> {gate.envKeySet ? "set" : "not set"}. Add it by hand only after the legal review:{" "}
+                <span className="font-medium">Key 1, .env:</span> {gate.envKeySet ? "set" : "not set"}. Add it by hand:{" "}
                 <code className="rounded bg-muted px-1 text-xs">
                   {REAL_DATA_ENV_KEY}={REAL_DATA_ENV_VALUE}
                 </code>
@@ -118,13 +122,13 @@ export default async function SettingsPage() {
             </li>
           </ul>
           <p className={gate.open ? "font-medium text-amber-700 dark:text-amber-300" : "font-medium text-emerald-700 dark:text-emerald-300"}>
-            {gate.open ? "Real-data discovery is ON." : "Real-data discovery is OFF. Fictional mode only."}
+            {gate.open ? "Real data is ON." : "Real data is OFF. Fictional mode only."}
           </p>
           <RealDataForm settingOn={gate.settingOn} envKeySet={gate.envKeySet} sentence={REAL_DATA_CONFIRMATION} />
         </CardContent>
       </Card>
 
-      <OutreachSettings />
+      <OutreachSettings country={policyCountry} scope={policyScope} />
 
       <Card>
         <CardHeader>

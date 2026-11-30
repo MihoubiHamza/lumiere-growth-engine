@@ -30,7 +30,10 @@ test("outreach starts locked: kill switch engaged, no policy, every lead blocked
   await page.goto("/settings#outreach");
   await expect(page.getByText("Engaged: all sending is stopped.")).toBeVisible();
   await expect(page.getByText("Status: not configured")).toBeVisible();
-  await expect(page.getByText("Live outreach is not available in this version")).toBeVisible();
+  // Real records: the live policy can only be drafted while real data is off.
+  await page.goto("/settings?policyCountry=GB&policyScope=LIVE#outreach");
+  await expect(page.getByText("Outreach policy: GB, real records (live)")).toBeVisible();
+  await expect(page.getByText("Real data is off (Settings → Real data): a live policy can be drafted but not marked reviewed")).toBeVisible();
 
   await page.goto("/campaigns");
   await expect(page.getByText("Kill switch engaged:")).toBeVisible();
@@ -147,9 +150,9 @@ test("the kill switch and campaign status stop a send; releasing both allows a s
   await page.goto("/settings#outreach");
   await page.getByRole("button", { name: "Release kill switch" }).click();
   await alert(page, "Tick the box");
-  await page.getByLabel(/only allows simulated sends/).check();
+  await page.getByLabel(/I understand this allows sending/).check();
   await page.getByRole("button", { name: "Release kill switch" }).click();
-  await expect(page.getByText("Released: simulated sending (fake provider) is possible.")).toBeVisible();
+  await expect(page.getByText("Released: simulated sends, and real emails you send from your mailbox, can be recorded.")).toBeVisible();
 
   await page.goto(campaignUrl);
   await page.getByRole("button", { name: "Mark ready for review" }).click();

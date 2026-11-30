@@ -51,7 +51,7 @@ export default async function FindLeadsPage() {
             </>
           ) : (
             <>
-              <span className="font-medium">Fictional mode.</span> Real-data discovery is locked until the legal review is done (see{" "}
+              <span className="font-medium">Fictional mode.</span> Real-data discovery is off until you switch real data on (see{" "}
               <Link href="/settings" className="underline">
                 Settings
               </Link>

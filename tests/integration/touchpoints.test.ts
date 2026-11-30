@@ -9,6 +9,7 @@ import { addSuppression, findSuppressions } from "@/lib/outreach/suppression";
 import { logTouchpoint, recentTouchpoints, TouchpointError, TOUCHPOINT_TYPES } from "@/lib/touchpoints/service";
 import { tally, type TouchpointData } from "@/lib/touchpoints/rules";
 import { lead, makeUser, resetDb } from "./helpers";
+import { REAL_DATA_CONFIRMATION, REAL_DATA_ENV_KEY, REAL_DATA_ENV_VALUE, setRealDataSetting } from "@/lib/real-data-gate";
 
 let actorId: string;
 beforeEach(async () => {
@@ -189,13 +190,25 @@ describe("regression: inbound contact needs a confirmation and is flagged on a b
 });
 
 describe("safety: real records, archived and merged leads", () => {
-  it("rejects REAL records on the server, inbound included", async () => {
+  it("rejects REAL records while real data is switched off, inbound included; logs them once it is on", async () => {
     const l = await mkLead();
     await prisma.business.update({ where: { id: l.business.id }, data: { dataOrigin: "REAL" } });
-    await expect(call(l)).rejects.toThrow(/real records can't be logged/);
+    await expect(call(l)).rejects.toThrow(/Real data is switched off/);
     await expect(call(l)).rejects.toBeInstanceOf(TouchpointError);
-    await expect(visit(l, { direction: "INBOUND", inbound })).rejects.toThrow(/real records/);
+    await expect(visit(l, { direction: "INBOUND", inbound })).rejects.toThrow(/Real data is switched off/);
     expect(await touchCount()).toBe(0);
+
+    process.env[REAL_DATA_ENV_KEY] = REAL_DATA_ENV_VALUE;
+    try {
+      await setRealDataSetting(prisma, { on: true, confirmation: REAL_DATA_CONFIRMATION, actorId });
+      await expect(call(l)).resolves.toBeTruthy();
+      expect(await touchCount()).toBe(1);
+      // Removing the .env key closes the gate again.
+      delete process.env[REAL_DATA_ENV_KEY];
+      await expect(call(l)).rejects.toThrow(/Real data is switched off/);
+    } finally {
+      delete process.env[REAL_DATA_ENV_KEY];
+    }
   });
 
   it("rejects archived and merged leads", async () => {

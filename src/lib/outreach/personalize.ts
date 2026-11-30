@@ -233,6 +233,11 @@ export function verifyUnsubscribeToken(token: string): string | null {
   return expected.length === given.length && crypto.timingSafeEqual(expected, given) ? messageId : null;
 }
 
+/** True when APP_URL is a public HTTPS address, so an unsubscribe link in a real email would work. */
+export function publicUnsubscribeAvailable() {
+  return /^https:\/\//i.test(process.env.APP_URL ?? "");
+}
+
 export function unsubscribeUrl(messageId: string) {
   return `${process.env.APP_URL ?? "http://127.0.0.1:3000"}/unsubscribe/${unsubscribeToken(messageId)}`;
 }
@@ -247,9 +252,10 @@ export function senderHash(sender: SenderIdentity): string {
  * It is never stored in, or taken from, the editable body: the server builds it
  * from Settings and a signed token each time the message is previewed or sent.
  */
-export function complianceFooter(sender: SenderIdentity | null, unsubscribe: string): string {
+export function complianceFooter(sender: SenderIdentity | null, unsubscribe: string | null): string {
   const who = sender ? `${sender.senderName}, ${sender.businessName}\n${sender.postalAddress}` : "[sender identity missing: set it in Settings → Outreach]";
-  return `\n\n--\n${who}\n\nIf you'd rather not hear from us, reply "unsubscribe" or use this link: ${unsubscribe}`;
+  const stop = unsubscribe ? `reply "unsubscribe" or use this link: ${unsubscribe}` : `just reply "unsubscribe" and you won't hear from us again.`;
+  return `\n\n--\n${who}\n\nIf you'd rather not hear from us, ${stop}`;
 }
 
 export const SAMPLE_STEPS = [

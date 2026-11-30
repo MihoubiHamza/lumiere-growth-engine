@@ -1,20 +1,22 @@
 // The real-data gate. Real prospect data (REAL records, OSM extracts, website
-// fetching, Companies House calls) is allowed only when BOTH keys are set:
-//   1. .env: LGE_REAL_DATA_GATE=legal-review-complete  (added by the owner by hand,
-//      after the Algerian legal review in docs/compliance/algeria-law-18-07.md)
-//   2. the "Real-data discovery" switch in Settings, turned on with a typed
-//      confirmation sentence (audit-logged).
+// fetching, Companies House calls, contact logs and outreach to real salons) is
+// allowed only when BOTH keys are set:
+//   1. .env: LGE_REAL_DATA_GATE=owner-use  (added by the owner by hand)
+//   2. the "Real data" switch in Settings, turned on with a typed sentence in
+//      which the owner takes responsibility for lawful contact (audit-logged).
+// Each country still needs a reviewed LIVE outreach policy before any real lead
+// in it is eligible (src/lib/outreach/eligibility.ts).
 // Either key missing → closed. Closed is the default.
 import type { Db, Tx } from "@/lib/db";
 import { audit } from "@/lib/audit";
 
 export const REAL_DATA_ENV_KEY = "LGE_REAL_DATA_GATE";
-export const REAL_DATA_ENV_VALUE = "legal-review-complete";
+export const REAL_DATA_ENV_VALUE = "owner-use";
 export const REAL_DATA_SETTING = "realDataDiscovery";
-export const REAL_DATA_CONFIRMATION = "I confirm the legal review is complete";
+export const REAL_DATA_CONFIRMATION = "I will contact real businesses only where the law allows it";
 
 export class RealDataGateClosed extends Error {
-  constructor(message = "Real-data processing is switched off. It needs the legal review and both safety keys (see Settings).") {
+  constructor(message = "Real data is switched off. It needs both safety keys (see Settings → Real data).") {
     super(message);
     this.name = "RealDataGateClosed";
   }
@@ -52,7 +54,7 @@ export async function setRealDataSetting(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (args.on) {
     if (!envKeySet()) {
-      return { ok: false, error: `The ${REAL_DATA_ENV_KEY} key is not set in .env. Add it only after the legal review.` };
+      return { ok: false, error: `The ${REAL_DATA_ENV_KEY} key is not set in .env. Add ${REAL_DATA_ENV_KEY}=${REAL_DATA_ENV_VALUE} by hand, then restart.` };
     }
     if ((args.confirmation ?? "").trim() !== REAL_DATA_CONFIRMATION) {
       return { ok: false, error: `Type the sentence exactly: "${REAL_DATA_CONFIRMATION}".` };

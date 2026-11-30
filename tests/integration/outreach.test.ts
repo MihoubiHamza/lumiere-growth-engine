@@ -26,7 +26,9 @@ import {
   unsubscribeByMessage,
   composeText,
   moveToStage,
+  recordManualSend,
 } from "@/lib/outreach/messages";
+import { REAL_DATA_CONFIRMATION, REAL_DATA_ENV_KEY, REAL_DATA_ENV_VALUE, setRealDataSetting } from "@/lib/real-data-gate";
 import { assessLead } from "@/lib/outreach/eligibility";
 import { CONSERVATIVE_DEFAULT_RULES, getPolicy, savePolicy } from "@/lib/outreach/policy";
 import { FakeEmailProvider, getEmailProvider } from "@/lib/outreach/provider";
@@ -65,6 +67,29 @@ async function companyLead(name: string, email: string, opts: { verify?: boolean
   });
   if (opts.verify !== false) await verifyLegalStatus(prisma, business.id, { legalForm: opts.legalForm ?? "LIMITED_COMPANY", note: "Fictional register check" }, actorId);
   return business;
+}
+
+/** A reviewed LIVE policy for GB (used for real records). */
+async function livePolicy() {
+  return savePolicy(prisma, {
+    countryCode: "GB",
+    scope: "LIVE",
+    reviewed: true,
+    rules: { ...CONSERVATIVE_DEFAULT_RULES, recipientTypes: { ...CONSERVATIVE_DEFAULT_RULES.recipientTypes, CORPORATE_GENERIC: "ALLOW" }, requireLegalBasis: false },
+    notes: "Owner-reviewed live policy for tests",
+    actorId,
+  });
+}
+
+/** Opens the real-data gate (both keys) for the duration of fn, then closes it. */
+async function withRealData(fn: () => Promise<void>) {
+  process.env[REAL_DATA_ENV_KEY] = REAL_DATA_ENV_VALUE;
+  try {
+    await setRealDataSetting(prisma, { on: true, confirmation: REAL_DATA_CONFIRMATION, actorId });
+    await fn();
+  } finally {
+    delete process.env[REAL_DATA_ENV_KEY];
+  }
 }
 
 async function readyCampaign() {
@@ -155,8 +180,13 @@ describe("enrolment and eligibility", () => {
     expect((await assessLead(prisma, { businessId: a.id, campaignCountry: "GB" })).decision).toBe("REVIEW_REQUIRED");
   });
 
-  it("live policies can't be marked reviewed in Phase 3", async () => {
-    await expect(savePolicy(prisma, { countryCode: "GB", scope: "LIVE", reviewed: true, rules: CONSERVATIVE_DEFAULT_RULES, actorId })).rejects.toThrow(/Live outreach/);
+  it("a live policy can only be marked reviewed while real data is switched on", async () => {
+    await expect(savePolicy(prisma, { countryCode: "GB", scope: "LIVE", reviewed: true, rules: CONSERVATIVE_DEFAULT_RULES, actorId })).rejects.toThrow(/Switch real data on first/);
+    await savePolicy(prisma, { countryCode: "GB", scope: "LIVE", reviewed: false, rules: CONSERVATIVE_DEFAULT_RULES, actorId }); // a draft is fine
+    await withRealData(async () => {
+      const p = await savePolicy(prisma, { countryCode: "FR", scope: "LIVE", reviewed: true, rules: CONSERVATIVE_DEFAULT_RULES, notes: "Owner review for France", actorId });
+      expect(p).toMatchObject({ countryCode: "FR", scope: "LIVE", status: "REVIEWED" });
+    });
   });
 });
 
@@ -431,14 +461,87 @@ describe("suppression, kill switch, pause and simulated sending", () => {
     await expect(prisma.outreachEvent.delete({ where: { id: ev.id } })).rejects.toThrow(/append-only/);
   });
 
-  it("real records are never sent, even by the fake provider", async () => {
+  it("real records are blocked while real data is switched off, and need a reviewed LIVE policy", async () => {
     await demoPolicy();
     await setSenderIdentity(prisma, SENDER, actorId);
     const b = await companyLead("Alpha Hair", "info@alphahair.example");
     await prisma.business.update({ where: { id: b.id }, data: { dataOrigin: "REAL" } }); // simulate a real record
     const r = await assessLead(prisma, { businessId: b.id, campaignCountry: "GB" });
     expect(r.decision).toBe("BLOCKED");
-    expect(r.reasons.join()).toMatch(/live outreach is not available/);
+    expect(r.reasons.join()).toMatch(/real data is switched off/);
+    await withRealData(async () => {
+      // The gate alone isn't enough: the DEMO policy doesn't apply to real records.
+      const noLive = await assessLead(prisma, { businessId: b.id, campaignCountry: "GB" });
+      expect(noLive.reasons.join()).toMatch(/No outreach policy configured for GB \(live\)/);
+      await livePolicy();
+      expect((await assessLead(prisma, { businessId: b.id, campaignCountry: "GB" })).decision).toBe("ELIGIBLE");
+    });
+  });
+});
+
+describe("manual sending to real salons (sent from the owner's own mailbox)", () => {
+  async function realApproved() {
+    await livePolicy();
+    await setSenderIdentity(prisma, SENDER, actorId);
+    const a = await companyLead("Alpha Hair", "info@alphahair.example");
+    await prisma.business.update({ where: { id: a.id }, data: { dataOrigin: "REAL" } });
+    const c = await readyCampaign();
+    await enrollLeads(prisma, { campaignId: c.id, businessIds: [a.id], actorId });
+    const step1 = await prisma.sequenceStep.findFirstOrThrow({ where: { campaignId: c.id, position: 1 } });
+    await draftStep(prisma, { campaignId: c.id, stepId: step1.id, actorId });
+    const m = await prisma.outreachMessage.findFirstOrThrow({ where: { campaignId: c.id } });
+    await approveMessage(prisma, { messageId: m.id, actorId, confirmedAccurate: true });
+    await setCampaignStatus(prisma, c.id, "READY_FOR_REVIEW", actorId);
+    await setCampaignStatus(prisma, c.id, "ACTIVE", actorId);
+    return { a, c, m };
+  }
+
+  it("records the send, moves the lead to Contacted and drafts the dated follow-up; the app sends nothing", async () => {
+    await withRealData(async () => {
+      const { a, c, m } = await realApproved();
+      await setKillSwitch(prisma, false, actorId);
+      const sent = await recordManualSend(prisma, { messageId: m.id, actorId });
+      expect(sent).toMatchObject({ status: "SENT", simulated: false, provider: "manual" });
+      expect(sent.providerMessageId).toMatch(/^manual-/);
+      expect(await prisma.outreachEvent.findFirstOrThrow({ where: { messageId: m.id, type: "SENT" } })).toMatchObject({ simulated: false, summary: "Sent from your own mailbox (recorded)" });
+      expect((await prisma.business.findUniqueOrThrow({ where: { id: a.id } })).stage).toBe("CONTACTED");
+      const followUp = await prisma.outreachMessage.findFirstOrThrow({ where: { campaignId: c.id, status: "DRAFT" }, include: { step: true } });
+      expect(followUp.step.position).toBe(2);
+      expect(followUp.scheduledFor!.getTime() - sent.sentAt!.getTime()).toBe(4 * 86_400_000);
+      expect(getEmailProvider().outbox.filter((e) => e.messageId === m.id)).toHaveLength(0);
+      await expect(recordManualSend(prisma, { messageId: m.id, actorId })).rejects.toThrow(/already sent/);
+    });
+  });
+
+  it("runs every send check first: kill switch, real-data gate, suppression; and the fake provider refuses real records", async () => {
+    await withRealData(async () => {
+      const { m } = await realApproved();
+      await expect(recordManualSend(prisma, { messageId: m.id, actorId })).rejects.toThrow(/kill switch/);
+      await setKillSwitch(prisma, false, actorId);
+      await expect(sendMessageSimulated(prisma, { messageId: m.id, actorId })).rejects.toThrow(/fictional and test records only/);
+      await addSuppression(prisma, { kind: "EMAIL", value: "info@alphahair.example", reason: "DO_NOT_CONTACT", source: "test", actorId });
+      await expect(recordManualSend(prisma, { messageId: m.id, actorId })).rejects.toThrow(/suppression/);
+      expect((await prisma.outreachMessage.findUniqueOrThrow({ where: { id: m.id } })).status).toBe("APPROVED");
+    });
+    // Gate closed again (the .env key removed): nothing can be recorded.
+    const m = await prisma.outreachMessage.findFirstOrThrow();
+    await expect(recordManualSend(prisma, { messageId: m.id, actorId })).rejects.toThrow(/Real data is switched off/);
+  });
+
+  it("a real email's footer asks for a reply instead of a link to this computer, unless APP_URL is public HTTPS", async () => {
+    const before = process.env.APP_URL;
+    try {
+      delete process.env.APP_URL;
+      const local = composeText("Hello", SENDER, "msg-1", { real: true });
+      expect(local).toMatch(/just reply "unsubscribe"/);
+      expect(local).not.toMatch(/127\.0\.0\.1|http/);
+      expect(composeText("Hello", SENDER, "msg-1")).toMatch(/127\.0\.0\.1:3000\/unsubscribe\//); // fictional: the local link as before
+      process.env.APP_URL = "https://crm.example";
+      expect(composeText("Hello", SENDER, "msg-1", { real: true })).toMatch(/https:\/\/crm\.example\/unsubscribe\//);
+    } finally {
+      if (before === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = before;
+    }
   });
 });
 

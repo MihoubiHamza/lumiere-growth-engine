@@ -44,6 +44,8 @@ export interface EmailProvider {
   readonly name: string;
   /** true = nothing leaves this computer. */
   readonly simulated: boolean;
+  /** true = the owner sent it from their own mailbox; the app only records it. */
+  readonly manual?: boolean;
   send(email: OutgoingEmail): Promise<SendResult>;
 }
 
@@ -72,6 +74,20 @@ export class FakeEmailProvider implements EmailProvider {
   }
 }
 
+/**
+ * Records an email the owner sent from their own mailbox. Nothing is sent and no
+ * network connection is opened: it returns a local reference for the record.
+ */
+export class ManualSendProvider implements EmailProvider {
+  readonly name = "manual";
+  readonly simulated = false;
+  readonly manual = true;
+  async send(): Promise<SendResult> {
+    return { providerMessageId: `manual-${crypto.randomUUID()}`, acceptedAt: new Date() };
+  }
+}
+export const manualSendProvider = new ManualSendProvider();
+
 /** The only provider available in Phase 3. Live providers are deliberately not wired. */
 export function getEmailProvider(): FakeEmailProvider {
   return fakeProvider;
@@ -91,8 +107,8 @@ export class SendingDisabled extends Error {
  * that constant can only change through a reviewed code change. Simulated sending
  * is a separate, explicitly labelled path.
  */
-export function assertProviderAllowed(provider: Pick<EmailProvider, "name" | "simulated">) {
-  if (!provider.simulated && !SAFETY.outreachEnabled) {
+export function assertProviderAllowed(provider: Pick<EmailProvider, "name" | "simulated" | "manual">) {
+  if (!provider.simulated && !provider.manual && !SAFETY.outreachEnabled) {
     throw new SendingDisabled(`Live sending is disabled (SAFETY.outreachEnabled is false): provider "${provider.name}" was refused.`);
   }
 }

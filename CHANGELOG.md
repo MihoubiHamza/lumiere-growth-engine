@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-11-30 — Real use for the owner, manual sending from their own mailbox
+
+**What**
+- **Real data is the owner's decision** (decision 0006). The two-key gate stays with honest wording: `.env` `LGE_REAL_DATA_GATE=owner-use` (was `legal-review-complete`) and the sentence "I will contact real businesses only where the law allows it". Settings calls it "Real data".
+- **Real records, per country:**
+  - eligibility passes a real record only while the gate is open, and only with a reviewed LIVE policy for its country (otherwise blocked, as before);
+  - a LIVE policy can be marked reviewed only while the gate is open;
+  - the policy editor opens any country, demo or live, and lists the saved policies.
+- **Manual sending:** on an approved message to a real salon, "Open in my email app" (prefilled `mailto:`) plus the full text to copy, then "I sent it".
+  - `recordManualSend` runs the existing send path with `ManualSendProvider`, which sends nothing: every check (kill switch, gate, campaign, due date, content, recipient, sender, suppression, eligibility), the Contacted stage and the dated follow-up draft are reused.
+  - The fake provider still refuses real records ("Simulated sending is for fictional and test records only").
+- **Real emails' opt-out:** without a public HTTPS `APP_URL`, the footer says to reply "unsubscribe" (no link to this computer) and `List-Unsubscribe` is a `mailto:` to the reply-to address.
+- **Calls & Visits:** real records can be logged while the gate is open (`SAFETY.realContactLogging` removed; the gate replaces it).
+- **Docs:** decision 0006 (with the Meta messaging rules checked today), CLAUDE.md, README, roadmap, personal-data inventory.
+
+**Why**
+- The owner wants to use the Growth Engine for real salons now, as a personal sales assistant, starting with email. Manual sending is the smallest working step: no mailbox integration or purchase.
+
+**Tests**
+- 231 unit + 169 integration (400), up from 397: real records blocked with the gate closed and allowed with it open plus a LIVE policy; LIVE policies reviewed only with the gate open; manual send recorded with the follow-up drafted and nothing sent; kill switch, gate and suppression still stop it; the real footer.
+- 33 browser tests. Three changed only for new wording (the kill switch label, "Real data is OFF") and the live-policy notice, now checked on the live policy view.
+
+**Not done**
+- Nothing is sent by the app. No mailbox, AI, Meta or other external connection; nothing purchased.
+- The paused autopilot schema change (`20261130100000_phase5_autopilot`) is not part of this commit; it goes with automatic sending.
+
 ## 2026-11-29 — Phase 5 (M1): Calls & Visits log (fictional only; nothing is dialled or sent)
 
 **What**

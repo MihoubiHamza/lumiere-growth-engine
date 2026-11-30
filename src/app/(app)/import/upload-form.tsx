@@ -23,7 +23,7 @@ export function UploadForm({ allowReal = false }: { allowReal?: boolean }) {
       </Field>
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="confirmFictional" className="mt-0.5 size-4 accent-primary" />
-        <span>{allowReal ? "I have checked this file and its data source; real data is allowed only after the legal review." : "This file contains fictional or test data only, not real businesses or people."}</span>
+        <span>{allowReal ? "I have checked this file and its data source." : "This file contains fictional or test data only, not real businesses or people."}</span>
       </label>
       <div>
         <SubmitButton pendingText="Checking the file…">Preview import</SubmitButton>

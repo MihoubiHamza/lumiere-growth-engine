@@ -135,7 +135,7 @@ export function LeadForm({ action, lead, mode, allowReal = false }: { action: Ac
             <label className="flex items-start gap-2 text-sm sm:col-span-2">
               <input type="checkbox" name="confirmFictional" defaultChecked={state.values?.confirmFictional === "on"} className="mt-0.5 size-4 accent-primary" />
               <span>
-                {allowReal ? "I have checked where this record comes from (real data is allowed only after the legal review)." : "This record is fictional or test data, not a real business or person."}
+                {allowReal ? "I have checked where this record comes from." : "This record is fictional or test data, not a real business or person."}
                 {fe.confirmFictional ? <span className="block text-xs text-destructive">{fe.confirmFictional}</span> : null}
               </span>
             </label>

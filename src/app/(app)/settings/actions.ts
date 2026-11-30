@@ -86,11 +86,12 @@ export async function savePolicyAction(_prev: ActionState, fd: FormData): Promis
   }
   const countryCode = String(fd.get("countryCode") ?? "").trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(countryCode)) return { error: "Use a 2-letter country code." };
+  const scope = fd.get("scope") === "LIVE" ? "LIVE" : "DEMO";
   const reviewed = fd.get("reviewed") === "on";
   const notes = String(fd.get("notes") ?? "").trim();
   if (reviewed && notes.length < 20) return { error: "Describe what you reviewed and why these rules (20+ characters) before marking it reviewed." };
   try {
-    await savePolicy(prisma, { countryCode, scope: "DEMO", rules: parsed.data, reviewed, notes: notes || null, actorId: user.id });
+    await savePolicy(prisma, { countryCode, scope, rules: parsed.data, reviewed, notes: notes || null, actorId: user.id });
   } catch (err) {
     return { error: (err as Error).message };
   }

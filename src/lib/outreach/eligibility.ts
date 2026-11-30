@@ -13,6 +13,7 @@ import type { Business, Contact } from "@/generated/prisma/client";
 import type { Db, Tx } from "@/lib/db";
 import { getPolicy, RECIPIENT_TYPE_LABEL, type LoadedPolicy, type RecipientType, type RuleAction } from "./policy";
 import { findSuppressions, type SuppressionHit } from "./suppression";
+import { realDataGate } from "@/lib/real-data-gate";
 
 export type Decision = "ELIGIBLE" | "REVIEW_REQUIRED" | "BLOCKED";
 export type CheckOutcome = "pass" | "review" | "block" | "info";
@@ -88,6 +89,8 @@ export interface AssessInput {
   suppressions: SuppressionHit[];
   /** Latest human review per condition for this contact under the current policy version. */
   reviews: Partial<Record<ReviewCondition, RecordedReview>>;
+  /** The real-data gate (both keys). Real records are blocked while it is closed. */
+  realDataOpen?: boolean;
   now?: Date;
 }
 
@@ -123,8 +126,11 @@ export function assessEligibility(i: AssessInput): EligibilityResult {
   else if (b.stage === "LOST" || b.stage === "CUSTOMER_WON") add("record", "Lead record", "review", `Lead is in the ${b.stage === "LOST" ? "Lost" : "Customer won"} stage: move it to another stage first`);
   else add("record", "Lead record", "pass", "Active lead");
 
-  // 3. Data origin: live outreach is not available in Phase 3.
-  if (b.dataOrigin === "REAL") add("origin", "Data origin", "block", "Real record: live outreach is not available (no provider; legal review unresolved)");
+  // 3. Data origin: a real record needs the real-data gate open; the LIVE policy then applies.
+  if (b.dataOrigin === "REAL") {
+    if (i.realDataOpen) add("origin", "Data origin", "pass", "Real record (live policy applies)");
+    else add("origin", "Data origin", "block", "Real record: real data is switched off (Settings → Real data)");
+  }
   else add("origin", "Data origin", "pass", `${b.dataOrigin === "FICTIONAL" ? "Fictional" : "Test"} record (demo policy applies)`);
 
   // 4. Country.
@@ -219,5 +225,6 @@ export async function assessLead(db: Db | Tx, args: { businessId: string; campai
     policy,
     suppressions,
     reviews,
+    realDataOpen: b.dataOrigin === "REAL" ? (await realDataGate(db)).open : false,
   });
 }

@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import type { Db, Tx } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { realDataGate } from "@/lib/real-data-gate";
 
 export const RECIPIENT_TYPES = [
   "CORPORATE_GENERIC",
@@ -100,8 +101,8 @@ export async function savePolicy(
   db: Db,
   args: { countryCode: string; scope: PolicyScope; rules: PolicyRules; reviewed: boolean; notes?: string | null; actorId: string },
 ) {
-  if (args.scope === "LIVE" && args.reviewed) {
-    throw new Error("Live outreach policies can't be marked reviewed in Phase 3: live outreach is not available.");
+  if (args.scope === "LIVE" && args.reviewed && !(await realDataGate(db)).open) {
+    throw new Error("Switch real data on first (Settings → Real data): a live policy can only be marked reviewed while it is on.");
   }
   const rules = policyRulesSchema.parse(args.rules) as unknown as Prisma.InputJsonValue;
   const now = new Date();

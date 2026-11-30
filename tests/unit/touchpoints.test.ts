@@ -128,8 +128,7 @@ describe("dashboard tally", () => {
 });
 
 describe("safety constant", () => {
-  it("logging contact with real records stays off", () => {
-    expect(SAFETY.realContactLogging).toBe(false);
+  it("the app itself never sends real email", () => {
     expect(SAFETY.outreachEnabled).toBe(false);
   });
 });

@@ -19,7 +19,7 @@ test("real-data discovery is locked by default", async ({ page }) => {
   await expect(page.getByText("Fictional mode.")).toBeVisible();
   await expect(page.getByRole("radio", { name: /OpenStreetMap extract/ })).toBeDisabled();
   await page.goto("/settings");
-  await expect(page.getByText("Real-data discovery is OFF. Fictional mode only.")).toBeVisible();
+  await expect(page.getByText("Real data is OFF. Fictional mode only.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: /Type exactly/ })).toBeDisabled();
 });
 

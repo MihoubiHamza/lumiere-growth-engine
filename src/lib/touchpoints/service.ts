@@ -8,7 +8,7 @@
 // suppression added at the same moment can't slip past the checks.
 //
 // Server-side rules:
-//  - REAL records are refused while SAFETY.realContactLogging is false; archived
+//  - REAL records are refused while the real-data gate is closed; archived
 //    and merged leads are refused.
 //  - OUTBOUND (we started it) is refused when anything blocks contact:
 //      · a business-level entry on this lead (do-not-contact, reply hold, …);
@@ -33,7 +33,7 @@ import { ActivityType, type ContactType, type ContactVerification } from "@/gene
 import type { Db, Tx } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { changeStageInTx } from "@/lib/leads/service";
-import { SAFETY } from "@/lib/safety";
+import { realDataGate } from "@/lib/real-data-gate";
 import { stopAllOutreachFor } from "@/lib/outreach/campaigns";
 import { addSuppression, findSuppressions, lockSuppressions, type SuppressionHit } from "@/lib/outreach/suppression";
 import { formatDateTime } from "@/lib/format";
@@ -119,8 +119,8 @@ export async function logTouchpoint(db: Db, input: TouchpointInput, actorId: str
     await lockSuppressions(tx);
     const b = await tx.business.findUnique({ where: { id: v.businessId }, include: { contacts: true } });
     if (!b) throw new TouchpointError("That lead doesn't exist.");
-    if (b.dataOrigin === "REAL" && !SAFETY.realContactLogging) {
-      throw new TouchpointError("Contact with real records can't be logged yet: the legal questions are still open (fictional and test records only).");
+    if (b.dataOrigin === "REAL" && !(await realDataGate(tx)).open) {
+      throw new TouchpointError("Real data is switched off (Settings → Real data): contact with real records can't be logged.");
     }
     if (b.mergedIntoId) throw new TouchpointError("This lead was merged into another one: log it there.");
     if (b.archivedAt) throw new TouchpointError("This lead is archived: restore it first.");

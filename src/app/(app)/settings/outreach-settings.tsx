@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db";
 import { CONSERVATIVE_DEFAULT_RULES, getPolicy, RECIPIENT_TYPE_LABEL, RECIPIENT_TYPES } from "@/lib/outreach/policy";
 import { getSenderIdentity, killSwitchEngaged } from "@/lib/outreach/settings";
+import { realDataGate } from "@/lib/real-data-gate";
+import Link from "next/link";
 import { formatDateTime } from "@/lib/format";
 import { ActionForm } from "@/components/action-form";
 import { Field, NativeSelect, SubmitButton } from "@/components/forms";
@@ -9,14 +11,17 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { killSwitchAction, savePolicyAction, senderIdentityAction } from "./actions";
 
-export async function OutreachSettings() {
-  const [killed, sender, demo, live] = await Promise.all([
+export async function OutreachSettings({ country = "GB", scope = "DEMO" }: { country?: string; scope?: "DEMO" | "LIVE" }) {
+  const [killed, sender, policy, all, gate] = await Promise.all([
     killSwitchEngaged(prisma),
     getSenderIdentity(prisma),
-    getPolicy(prisma, "GB", "DEMO"),
-    getPolicy(prisma, "GB", "LIVE"),
+    getPolicy(prisma, country, scope),
+    prisma.outreachPolicy.findMany({ orderBy: [{ countryCode: "asc" }, { scope: "asc" }], select: { id: true, countryCode: true, scope: true, status: true, version: true } }),
+    realDataGate(prisma),
   ]);
-  const rules = demo?.rules ?? CONSERVATIVE_DEFAULT_RULES;
+  const demo = policy;
+  const rules = policy?.rules ?? CONSERVATIVE_DEFAULT_RULES;
+  const scopeLabel = scope === "LIVE" ? "real records (live)" : "fictional/test records (demo)";
 
   return (
     <div id="outreach" className="grid gap-6">
@@ -25,18 +30,18 @@ export async function OutreachSettings() {
         <Card>
           <CardHeader>
             <CardTitle>Global kill switch</CardTitle>
-            <CardDescription>Engaged by default. While engaged nothing can be sent, not even a simulation. No live email provider exists in this version.</CardDescription>
+            <CardDescription>Engaged by default. While engaged nothing can be sent or recorded as sent: not a simulation, and not an email to a real salon.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 text-sm">
             <p className={killed ? "font-medium text-emerald-700 dark:text-emerald-300" : "font-medium text-amber-700 dark:text-amber-300"}>
-              {killed ? "Engaged: all sending is stopped." : "Released: simulated sending (fake provider) is possible."}
+              {killed ? "Engaged: all sending is stopped." : "Released: simulated sends, and real emails you send from your mailbox, can be recorded."}
             </p>
             {killed ? (
               <ActionForm action={killSwitchAction} className="grid gap-2">
                 <input type="hidden" name="engage" value="0" />
                 <label className="flex items-start gap-2">
                   <input type="checkbox" name="confirm" className="mt-0.5 size-4 accent-primary" />
-                  <span>I understand this only allows simulated sends with fictional data.</span>
+                  <span>I understand this allows sending: simulated for fictional data, and real emails to eligible salons while real data is on.</span>
                 </label>
                 <div>
                   <SubmitButton variant="outline">Release kill switch</SubmitButton>
@@ -86,18 +91,45 @@ export async function OutreachSettings() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Outreach policy: GB, fictional/test records (demo)</CardTitle>
+          <CardTitle>
+            Outreach policy: {country}, {scopeLabel}
+          </CardTitle>
           <CardDescription>
-            Your configuration, not legal advice. Until this policy exists and is marked reviewed, every GB lead is blocked. UK PECR (marketing emails)
-            and UK GDPR (personal data) are separate questions: see docs/compliance/outreach-eligibility.md. A sales score never makes a lead eligible.
+            Your configuration, not legal advice. Until a country&apos;s policy exists and is marked reviewed, every lead in it is blocked: demo for
+            fictional/test records, live for real ones. Each country&apos;s marketing and privacy rules differ: see docs/compliance/. A sales score never
+            makes a lead eligible.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 text-sm">
+          <form method="get" action="/settings#outreach" className="flex flex-wrap items-end gap-2">
+            <Field label="Country (2 letters)" htmlFor="policyCountry">
+              <Input id="policyCountry" name="policyCountry" defaultValue={country} maxLength={2} className="h-8 w-20 uppercase" />
+            </Field>
+            <Field label="Records" htmlFor="policyScope">
+              <NativeSelect id="policyScope" name="policyScope" defaultValue={scope}>
+                <option value="DEMO">Fictional/test (demo)</option>
+                <option value="LIVE">Real (live)</option>
+              </NativeSelect>
+            </Field>
+            <button type="submit" className="h-8 rounded-md border px-3 text-xs hover:bg-muted">
+              Open policy
+            </button>
+          </form>
+          {all.length ? (
+            <p className="flex flex-wrap gap-2 text-xs">
+              {all.map((x) => (
+                <Link key={x.id} href={`/settings?policyCountry=${x.countryCode}&policyScope=${x.scope}#outreach`} className="rounded-full border px-2 py-0.5 hover:bg-muted">
+                  {x.countryCode} {x.scope.toLowerCase()} · v{x.version} · {x.status === "REVIEWED" ? "reviewed" : "not reviewed"}
+                </Link>
+              ))}
+            </p>
+          ) : null}
           <p className="text-muted-foreground">
             Status: {demo ? `${demo.status === "REVIEWED" ? "reviewed" : "not reviewed"} · version ${demo.version}${demo.reviewedAt ? ` · reviewed ${formatDateTime(demo.reviewedAt)}` : ""}` : "not configured"}
           </p>
           <ActionForm action={savePolicyAction} className="grid gap-4">
-            <input type="hidden" name="countryCode" value="GB" />
+            <input type="hidden" name="countryCode" value={country} />
+            <input type="hidden" name="scope" value={scope} />
             <div className="grid gap-2">
               {RECIPIENT_TYPES.map((t) => (
                 <div key={t} className="grid items-center gap-2 sm:grid-cols-[1fr_10rem]">
@@ -129,16 +161,19 @@ export async function OutreachSettings() {
             </Field>
             <label className="flex items-start gap-2">
               <input type="checkbox" name="reviewed" defaultChecked={demo?.status === "REVIEWED"} className="mt-0.5 size-4 accent-primary" />
-              <span>I have reviewed these rules for fictional/test demo records. Saving creates a new version.</span>
+              <span>
+                I have reviewed these rules for {scopeLabel} in {country}. Saving creates a new version.
+              </span>
             </label>
             <div>
               <SubmitButton>Save policy</SubmitButton>
             </div>
           </ActionForm>
-          <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
-            Live (real) records: {live ? `policy v${live.version}, not reviewed` : "no policy"}. Live outreach is not available in this version: real records are always blocked
-            (no email provider; the Algerian Law 18-07/25-11 and UK reviews are unresolved; the real-data gate is closed).
-          </p>
+          {scope === "LIVE" && !gate.open ? (
+            <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+              Real data is off (Settings → Real data): a live policy can be drafted but not marked reviewed, and real records stay blocked.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
     </div>
